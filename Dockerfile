@@ -24,6 +24,7 @@ ENV NODE_ENV=production
 # the compiled argon2 native addon, and the Prisma CLI used for migrations).
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
+COPY --from=build /app/src ./src
 COPY --from=build /app/package*.json ./
 COPY --from=build /app/prisma ./prisma
 
