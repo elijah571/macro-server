@@ -1,4 +1,7 @@
 import { PrismaClient } from '@prisma/client';
+import 'dotenv/config';
+import { z } from 'zod';
+import { hashPassword } from '../src/shared/security/password.js';
 
 /**
  * Idempotent seed: global (owner-less, public) meals available to every user.
@@ -8,6 +11,20 @@ import { PrismaClient } from '@prisma/client';
  * user-created meals get an ownerId in later phases.
  */
 const prisma = new PrismaClient();
+
+const adminEnvSchema = z.object({
+  ADMIN_NAME: z.preprocess((value) => value === '' ? undefined : value, z.string().trim().min(1).optional()),
+  ADMIN_EMAIL: z.preprocess(
+    (value) => value === '' ? undefined : value,
+    z.string().trim().email().transform((value) => value.toLowerCase()).optional(),
+  ),
+  ADMIN_PASSWORD: z.preprocess((value) => value === '' ? undefined : value, z.string().min(12).optional()),
+}).superRefine((value, ctx) => {
+  const provided = Object.values(value).filter((entry) => entry !== undefined).length;
+  if (provided !== 0 && provided !== 3) {
+    ctx.addIssue({ code: 'custom', message: 'Set ADMIN_NAME, ADMIN_EMAIL, and ADMIN_PASSWORD together.' });
+  }
+});
 
 interface SeedMeal {
   id: string;
@@ -112,6 +129,31 @@ async function main(): Promise<void> {
   const count = await prisma.meal.count({ where: { ownerId: null } });
   // eslint-disable-next-line no-console
   console.log(`Seed complete: ${count} global meals present.`);
+
+  const admin = adminEnvSchema.parse({
+    ADMIN_NAME: process.env.ADMIN_NAME,
+    ADMIN_EMAIL: process.env.ADMIN_EMAIL,
+    ADMIN_PASSWORD: process.env.ADMIN_PASSWORD,
+  });
+
+  if (admin.ADMIN_NAME && admin.ADMIN_EMAIL && admin.ADMIN_PASSWORD) {
+    const existing = await prisma.user.findUnique({ where: { email: admin.ADMIN_EMAIL } });
+    await prisma.user.upsert({
+      where: { email: admin.ADMIN_EMAIL },
+      create: {
+        name: admin.ADMIN_NAME,
+        email: admin.ADMIN_EMAIL,
+        passwordHash: await hashPassword(admin.ADMIN_PASSWORD),
+        role: 'admin',
+        emailVerifiedAt: new Date(),
+      },
+      // Preserve an existing account's password and profile on repeat runs.
+      update: { role: 'admin' },
+    });
+    console.log(`Seed admin ${existing ? 'ensured' : 'created'}: ${admin.ADMIN_EMAIL}`);
+  } else {
+    console.log('Admin seed skipped: ADMIN_NAME, ADMIN_EMAIL, and ADMIN_PASSWORD are unset.');
+  }
 }
 
 main()

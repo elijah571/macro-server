@@ -1,122 +1,165 @@
-# Macro Backend (`macro-server`)
+# Macro API
 
-Production-grade REST API for **Macro**, a React Native calorie-tracking app.
+Backend service for **Macro**, a mobile calorie and nutrition tracking app. It provides account management, food logging, nutrition targets, meal planning, and administrative APIs through a versioned REST interface.
 
-- **Runtime:** Node.js 24 · **Framework:** Express 5 · **Language:** TypeScript (strict)
-- **Database:** PostgreSQL + Prisma *(Phase 2)* · **Cache/Jobs:** Redis + BullMQ *(Phase 12)*
-- **Architecture:** modular monolith with clear domain boundaries
-- **API base path:** `/api/v1`
-
-The authoritative API contract is the frontend's RTK Query client at
-`../macro/src/services/api.ts`. The backend returns a standardized envelope
-(`{ success, message, data, meta }`); the frontend unwraps `.data`.
-
-## Prerequisites
-
-Node 24+, npm 11+, and (from Phase 2) Docker for Postgres/Redis.
-
-## Getting started
-
-```bash
-cd macro-server
-cp .env.example .env     # edit local values; .env files are never committed
-npm install
-npm run dev              # starts on http://localhost:4001
-```
-
-Verify:
-
-```bash
-curl http://localhost:4001/health
-curl http://localhost:4001/api/v1
-```
-
-## Scripts
-
-| Script | Purpose |
+| | |
 | --- | --- |
-| `npm run dev` | Start with hot reload (tsx watch) |
-| `npm run build` | Compile TypeScript to `dist/` |
-| `npm start` | Run the compiled server |
-| `npm run typecheck` | Type-check without emitting |
-| `npm test` | Run the Vitest suite |
+| Runtime | Node.js 24+ · TypeScript · Express 5 |
+| Database | PostgreSQL · Prisma ORM |
+| Background jobs | Redis · BullMQ (optional) |
+| API | REST · JSON · `/api/v1` |
+| API reference | Swagger UI at `/api/v1/docs` |
 
-## Project structure
+## Features
 
-```
-src/
-├── config/        Validated env + logger
-├── shared/        Cross-cutting infrastructure
-│   ├── http/      Response envelope, asyncHandler
-│   ├── errors/    AppError + central error handler
-│   ├── middleware/ requestId, rate limiting
-│   └── types/     Express type augmentation
-├── modules/       Feature modules (health, then auth, meals, diary, ...)
-├── app.ts         Express app factory (no port binding — testable)
-└── server.ts      Process lifecycle: listen + graceful shutdown
-```
+- Registration, login, email verification, password reset, and session management
+- User profiles, calorie and water targets, nutrition calculations, and analytics
+- Searchable meals, favorites, food diary, water and weight tracking
+- Recipes, meal plans, device notifications, and admin operations
+- Request validation, rate limiting, structured logging, health checks, and OpenAPI documentation
 
-## Response format
+## Quick start
 
-```jsonc
-// success
-{ "success": true, "message": "...", "data": { }, "meta": { } }
-// error
-{ "success": false, "message": "...", "errors": [ { "field": "...", "message": "..." } ] }
-```
+### Docker Compose
 
-## Implementation phases
-
-Built contract-first: Phase 1 foundation → DB → auth → the domains the app
-consumes (meals, diary, settings, water) → remaining modules. See the master
-engineering plan for the full roadmap.
-
-**Status:** ✅ All phases complete (1–15). 15 modules, 73 passing tests, Dockerized, connected to the RN app.
-
-### Running the full stack
+Docker Compose starts the API, PostgreSQL, and Redis. From the repository root:
 
 ```bash
-cd macro-server
-docker compose up --build        # Postgres + Redis + API (migrations + seed on boot)
-# API: http://localhost:4001  ·  Docs: http://localhost:4001/api/v1/docs
+cp .env.example .env
+# Set a private JWT_SECRET in .env before deploying or sharing the service.
+docker compose up --build
 ```
 
-### Modules & route prefixes
+The API is available at `http://localhost:4001`; interactive API docs are at `http://localhost:4001/api/v1/docs`. Compose applies database migrations and seeds the shared meal catalog during startup.
 
-`/auth` · `/users` · `/settings` · `/nutrition` · `/meals` · `/diary` · `/water`
-· `/weight` · `/analytics` · `/recipes` · `/meal-plans` · `/notifications` ·
-`/admin` · `/health` · `/api/v1/docs`
+To stop the services while keeping database data:
 
-See [docs/REACT_NATIVE_INTEGRATION.md](docs/REACT_NATIVE_INTEGRATION.md) for the app wiring.
+```bash
+docker compose down
+```
 
-### Profile & settings endpoints
+To remove the local database and Redis data as well:
 
-| Method | Path | Purpose |
+```bash
+docker compose down -v
+```
+
+### Local development
+
+Requirements: Node.js 24+, npm, and a reachable PostgreSQL database. Redis is optional.
+
+```bash
+npm ci
+cp .env.example .env
+# Configure DATABASE_URL and JWT_SECRET in .env.
+npm run migrate
+npm run db:seed
+npm run dev
+```
+
+The development server listens on port `4001` by default. If Redis is not configured, notification worker functionality is disabled and scheduling degrades gracefully.
+
+## Configuration
+
+Copy `.env.example` to `.env` and provide values for the environment. The application validates its required settings at startup.
+
+| Variable | Required | Description |
 | --- | --- | --- |
-| GET | `/api/v1/users/me` | Rich profile (metric+imperial, age, completion %) |
-| PATCH | `/api/v1/users/me` | Update profile (mass-assignment-safe, strict) |
-| POST | `/api/v1/users/me/deactivate` | Deactivate account (password required) |
-| DELETE | `/api/v1/users/me` | Hard-delete account (password required) |
-| GET | `/api/v1/settings` | Calorie/water goals (frontend-consumed) |
-| PATCH | `/api/v1/settings` | Update calorie/water goals |
+| `DATABASE_URL` | Yes | PostgreSQL connection string |
+| `JWT_SECRET` | Yes | JWT signing secret; use a unique value of at least 32 characters per environment |
+| `NODE_ENV` | No | `development`, `test`, or `production` |
+| `PORT` | No | HTTP port; defaults to `4001` (Compose uses container port `4000`) |
+| `CLIENT_ORIGIN` | No | Allowed CORS origins, comma-separated; defaults to `*` for local development |
+| `LOG_LEVEL` | No | Pino log level; defaults to `info` |
+| `REDIS_URL` | No | Redis connection string for notification jobs |
+| `ENABLE_WORKER` | No | Enable the in-process BullMQ worker; defaults to `true` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE` | No | SMTP server and transport settings |
+| `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | No | SMTP credentials and sender address |
+| `EMAIL_USER`, `EMAIL_PASS`, `EMAIL_FROM` | No | Alternate email credential names supported by the mailer |
+| `APP_DEEP_LINK_URL` | No | Mobile app link base used in email links; defaults to `macro://` |
+| `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` | No | Initial admin account values for the database seed; configure all three together |
 
-All routes are authenticated and self-scoped (`req.user.id`) — baseline IDOR protection.
+For SMTP, use your provider's host and credentials. Port `465` usually requires `SMTP_SECURE=true`; port `587` usually uses `SMTP_SECURE=false` with STARTTLS. When no SMTP host is configured, email messages are logged for local development.
 
-### Auth endpoints (`/api/v1/auth`)
+### Seed an admin account
 
-| Method | Path | Auth | Purpose |
-| --- | --- | --- | --- |
-| POST | `/register` | — | Create account → session |
-| POST | `/login` | — | Login (brute-force lockout) → session |
-| POST | `/refresh` | — | Rotate refresh token → session |
-| POST | `/logout` | — | Revoke a refresh token |
-| POST | `/verify-email` | — | Verify email via token |
-| POST | `/resend-verification` | — | Resend verification (generic reply) |
-| POST | `/forgot-password` | — | Start reset (generic reply) |
-| POST | `/reset-password` | — | Reset via token |
-| GET | `/me` | ✅ | Current user |
-| GET | `/sessions` | ✅ | List active sessions/devices |
-| POST | `/logout-all` | ✅ | Revoke all sessions |
-| POST | `/change-password` | ✅ | Change password |
+Set `ADMIN_NAME`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` in `.env`. Use a password of at least 12 characters. Then run `npm run db:seed` (or start the Compose stack after setting those values). The seed creates the account with the `admin` role and marks its email as verified. Passwords are hashed with Argon2id. On later seed runs, the existing password and profile are preserved while the role is ensured to be `admin`.
 
-Security: Argon2id hashing, access JWT (15m) + rotating hashed refresh tokens with reuse detection, per-account lockout, purpose-scoped single-use email/reset tokens, anti-enumeration responses, `authenticate` + `requireRole` middleware, audit logging. Dev has no SMTP → verification/reset emails are logged.
+Keep real credentials in an untracked `.env` file or a deployment secret store. Never commit them.
+
+## API overview
+
+All versioned routes use the `/api/v1` prefix. The root endpoint returns API metadata, and the generated OpenAPI document is available at `/api/v1/docs.json`.
+
+| Area | Route prefix | Examples |
+| --- | --- | --- |
+| Authentication | `/auth` | Register, login, refresh, verify email, manage sessions |
+| Profile and settings | `/users`, `/settings` | Read/update profile, update nutrition goals |
+| Nutrition | `/nutrition` | Nutrition and calorie calculations |
+| Meals | `/meals` | Search, create, update, favorite meals |
+| Diary | `/diary` | Log meals and retrieve daily summaries |
+| Water and weight | `/water`, `/weight` | Track hydration and measurements |
+| Analytics | `/analytics` | Nutrition and progress summaries |
+| Recipes and planning | `/recipes`, `/meal-plans` | Manage recipes and plan meals |
+| Notifications | `/notifications` | Manage preferences, devices, and notifications |
+| Administration | `/admin` | User and platform administration (admin role required) |
+
+Most protected endpoints require `Authorization: Bearer <access-token>`. Request and response schemas are documented in Swagger UI.
+
+Successful responses use a consistent envelope:
+
+```json
+{
+  "success": true,
+  "message": "Request completed",
+  "data": {},
+  "meta": {}
+}
+```
+
+Errors return `success: false` with a message and, when applicable, field-level `errors`.
+
+## Health checks
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /health` | Liveness check |
+| `GET /health/live` | Liveness check |
+| `GET /health/ready` | Readiness check including dependencies |
+
+## Development commands
+
+| Command | Purpose |
+| --- | --- |
+| `npm run dev` | Start the API with hot reload |
+| `npm run build` | Generate Prisma Client and compile TypeScript |
+| `npm start` | Start the compiled server |
+| `npm run typecheck` | Run TypeScript checks |
+| `npm test` | Run the Vitest test suite |
+| `npm run migrate:dev` | Create/apply migrations during development |
+| `npm run migrate` | Apply committed migrations |
+| `npm run migrate:status` | Show migration status |
+| `npm run db:seed` | Seed shared meals and optional admin account |
+| `npm run prisma:studio` | Open Prisma Studio |
+
+## Project layout
+
+```text
+src/
+├── config/       Validated environment and logger configuration
+├── docs/         OpenAPI document
+├── modules/      Domain routes, services, schemas, and controllers
+├── shared/       Middleware, security, errors, and infrastructure
+├── app.ts        Express application setup
+└── server.ts     Server lifecycle and graceful shutdown
+prisma/
+├── migrations/   Database migration history
+├── schema.prisma Prisma data model
+└── seed.ts       Shared meals and optional admin seed
+```
+
+The database model and entity relationships are documented in the [ERD](docs/ERD.md).
+
+## Mobile app integration
+
+The API is designed for the Macro React Native client. See [the integration guide](docs/REACT_NATIVE_INTEGRATION.md) for client configuration and request examples.

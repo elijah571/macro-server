@@ -21,6 +21,9 @@ services:
       DATABASE_URL: postgres://macro:macro_dev_password@postgres:5432/macromate
       REDIS_URL: redis://redis:6379
       JWT_SECRET: ${JWT_SECRET:-local-docker-secret-change-me-at-least-32-chars}
+      ADMIN_NAME: ${ADMIN_NAME:-}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       CLIENT_ORIGIN: ${CLIENT_ORIGIN:-*}
       ENABLE_WORKER: 'true'
       LOG_LEVEL: info
