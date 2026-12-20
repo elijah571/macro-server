@@ -16,17 +16,17 @@ services:
       target: runtime
     restart: unless-stopped
     environment:
-      NODE_ENV: production
-      PORT: 4000
-      DATABASE_URL: postgres://macro:macro_dev_password@postgres:5432/macromate
-      REDIS_URL: redis://redis:6379
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: ${CONTAINER_PORT:-4000}
+      DATABASE_URL: ${DATABASE_URL_DOCKER:-${DATABASE_URL:-postgresql://macro:macro_dev_password@postgres:5432/macromate}}
+      REDIS_URL: ${REDIS_URL_DOCKER:-${REDIS_URL:-redis://redis:6379}}
       JWT_SECRET: ${JWT_SECRET:-local-docker-secret-change-me-at-least-32-chars}
       ADMIN_NAME: ${ADMIN_NAME:-}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       CLIENT_ORIGIN: ${CLIENT_ORIGIN:-*}
-      ENABLE_WORKER: 'true'
-      LOG_LEVEL: info
+      ENABLE_WORKER: ${ENABLE_WORKER:-true}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
     command:
       - sh
       - -c
@@ -53,13 +53,13 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_USER: macro
-      POSTGRES_PASSWORD: macro_dev_password
-      POSTGRES_DB: macromate
+      POSTGRES_USER: ${POSTGRES_USER:-macro}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-macro_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-macromate}
     volumes:
       - macro_pg_data:/var/lib/postgresql/data
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U macro -d macromate']
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-macro} -d ${POSTGRES_DB:-macromate}']
       interval: 5s
       timeout: 5s
       retries: 10
