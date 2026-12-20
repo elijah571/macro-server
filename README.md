@@ -44,6 +44,23 @@ To remove the local database and Redis data as well:
 docker compose down -v
 ```
 
+### Deploy on Render
+
+The repository includes a Render Blueprint at [`render.yaml`](render.yaml). To deploy it:
+
+1. Push this repository to a Git provider supported by Render.
+2. In the Render Dashboard, create a **Blueprint** and connect the repository.
+3. Review the proposed `macro-api` Docker web service and `macro-database` PostgreSQL instance, then apply the Blueprint.
+4. Set `CLIENT_ORIGIN` to the exact origin(s) allowed to call the API. Use a comma-separated list for multiple origins; avoid `*` for a public production API.
+5. Wait for the deployment to pass its `/health/ready` check. Render runs Prisma migrations and the shared meal seed before starting the API.
+6. Copy the service's `onrender.com` URL into the mobile app's `EXPO_PUBLIC_API_URL`, with `/api/v1` appended.
+
+The Blueprint generates `JWT_SECRET` and wires the API to PostgreSQL using Render's internal connection string. Redis and the notification worker are disabled in this configuration because Redis is optional. To enable notification jobs, provision a Render Key Value service and set `REDIS_URL` and `ENABLE_WORKER=true` on the API.
+
+The included Blueprint uses free plans to make initial setup straightforward. Render's free web services can spin down when idle, and free Postgres expires after 30 days and has no backups. Use paid plans for an app that needs durable production data and continuous availability. Render's free plan also blocks outbound SMTP ports 25, 465, and 587; use a paid service or an email provider's supported HTTPS API if email delivery is required.
+
+To seed an admin on Render, add `ADMIN_NAME`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` as environment variables on the API service. Then trigger a deploy so the pre-deploy seed command creates or ensures that account. Store the password as a secret and don't put it in `render.yaml`.
+
 ### Local development
 
 Requirements: Node.js 24+, npm, and a reachable PostgreSQL database. Redis is optional.
