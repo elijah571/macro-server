@@ -77,6 +77,10 @@ const envSchema = z.object({
     .transform((v) => v === 'true'),
   // Expo push endpoint (used by the notification sender when devices exist).
   EXPO_PUSH_URL: z.string().url().default('https://exp.host/--/api/v2/push/send'),
+
+  CLOUDINARY_CLOUD_NAME: z.string().default(''),
+  CLOUDINARY_API_KEY: z.string().default(''),
+  CLOUDINARY_API_SECRET: z.string().default(''),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -97,3 +101,9 @@ export type Env = typeof env;
 
 export const isProduction = env.NODE_ENV === 'production';
 export const isTest = env.NODE_ENV === 'test';
+
+const cloudinaryValues = [env.CLOUDINARY_CLOUD_NAME, env.CLOUDINARY_API_KEY, env.CLOUDINARY_API_SECRET];
+if (cloudinaryValues.some(Boolean) && cloudinaryValues.some((value) => !value)) {
+  console.error('Invalid environment configuration: set all CLOUDINARY_* values together.');
+  process.exit(1);
+}

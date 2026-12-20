@@ -23,6 +23,7 @@ import { adminRouter } from './modules/admin/admin.routes.js';
 import { recipesRouter } from './modules/recipes/recipes.routes.js';
 import { mealPlanningRouter } from './modules/meal-planning/meal-planning.routes.js';
 import { notificationsRouter } from './modules/notifications/notifications.routes.js';
+import { uploadsRouter } from './modules/uploads/uploads.routes.js';
 
 /**
  * Builds the Express application WITHOUT binding a port. Keeping this pure makes
@@ -105,6 +106,7 @@ export function createApp(): Express {
   apiV1.use('/recipes', recipesRouter);
   apiV1.use('/meal-plans', mealPlanningRouter);
   apiV1.use('/notifications', notificationsRouter);
+  apiV1.use('/uploads', uploadsRouter);
   app.use('/api/v1', apiV1);
 
   // 404 + centralized error handling (must be registered last).

@@ -61,6 +61,10 @@ The included Blueprint uses free plans to make initial setup straightforward. Re
 
 To seed an admin on Render, add `ADMIN_NAME`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` as environment variables on the API service. Then trigger a deploy so the pre-deploy seed command creates or ensures that account. Store the password as a secret and don't put it in `render.yaml`.
 
+The seed creates eight shared catalog meals with externally hosted Unsplash image URLs. These URLs are used directly by the app; seed images are not copied to Cloudinary. The photo pages and their Unsplash License details are linked here: [oatmeal and berries](https://unsplash.com/photos/assorted-fruits-in-bowls-7YLe87dcrm8), [grilled chicken salad](https://unsplash.com/photos/lunch-salad-with-grilled-chicken-V28QZvn0enw), and [salmon and quinoa](https://unsplash.com/photos/vegetable-salad-KPDbRyFOTnE). Other seeded images are similarly direct Unsplash image URLs. The seed is idempotent and updates each seeded meal's image when rerun.
+
+Do not add placeholder users to a production database. Users create their own accounts through registration; use the admin variables above only for the initial administrator. To enable user-picked meal and recipe images, set `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET` together on the API service. The authenticated API issues short-lived upload signatures; the mobile app uploads directly to Cloudinary, and saves the returned secure URL with the meal or recipe. The API secret stays on the backend. If the three values are absent, uploads return a configuration error.
+
 ### Local development
 
 Requirements: Node.js 24+, npm, and a reachable PostgreSQL database. Redis is optional.
@@ -95,6 +99,7 @@ Copy `.env.example` to `.env` and provide values for the environment. The applic
 | `EMAIL_USER`, `EMAIL_PASS`, `EMAIL_FROM` | No | Alternate email credential names supported by the mailer |
 | `APP_DEEP_LINK_URL` | No | Mobile app link base used in email links; defaults to `macro://` |
 | `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` | No | Initial admin account values for the database seed; configure all three together |
+| `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | No | Enable signed Cloudinary uploads; configure all three together |
 
 For SMTP, use your provider's host and credentials. Port `465` usually requires `SMTP_SECURE=true`; port `587` usually uses `SMTP_SECURE=false` with STARTTLS. When no SMTP host is configured, email messages are logged for local development.
 
