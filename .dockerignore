@@ -1,0 +1,12 @@
+node_modules
+dist
+coverage
+.vitest
+.git
+.env
+.env.*
+!.env.example
+*.log
+tests
+.github
+README.md

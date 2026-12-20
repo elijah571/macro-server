@@ -1,0 +1,128 @@
+import type { WeightLog } from '@prisma/client';
+import { prisma } from '../../shared/infrastructure/prisma.js';
+import { AppError } from '../../shared/errors/AppError.js';
+import { calculateBmi, bmiCategory } from '../nutrition/nutrition.formulas.js';
+import { round } from '../../shared/utils/measurements.js';
+
+/**
+ * Weight & body tracking (§11). Weights are stored in kg (canonical); clients
+ * convert to/from pounds via the measurements util.
+ */
+export interface WeightEntryView {
+  id: string;
+  weightKg: number;
+  measuredAt: string;
+  note: string | null;
+}
+
+export interface WeightStats {
+  latest: number | null;
+  earliest: number | null;
+  change: number | null;
+  min: number | null;
+  max: number | null;
+  average7d: number | null;
+  average30d: number | null;
+  bmi: number | null;
+  bmiCategory: string | null;
+  count: number;
+}
+
+export interface CreateWeightInput {
+  weightKg: number;
+  measuredAt?: Date;
+  note?: string;
+}
+
+function serialize(entry: WeightLog): WeightEntryView {
+  return {
+    id: entry.id,
+    weightKg: entry.weightKg.toNumber(),
+    measuredAt: entry.measuredAt.toISOString(),
+    note: entry.note,
+  };
+}
+
+function averageSince(entries: WeightLog[], sinceMs: number): number | null {
+  const recent = entries.filter((e) => e.measuredAt.getTime() >= sinceMs);
+  if (recent.length === 0) return null;
+  const sum = recent.reduce((acc, e) => acc + e.weightKg.toNumber(), 0);
+  return round(sum / recent.length, 1);
+}
+
+export const weightService = {
+  async create(userId: string, input: CreateWeightInput): Promise<WeightEntryView> {
+    const entry = await prisma.weightLog.create({
+      data: {
+        userId,
+        weightKg: input.weightKg,
+        measuredAt: input.measuredAt ?? new Date(),
+        note: input.note ?? null,
+      },
+    });
+    // Keep the profile's current weight in sync with the latest measurement so
+    // nutrition targets stay accurate (§7 recalculation is driven by profile).
+    const latest = await prisma.weightLog.findFirst({
+      where: { userId },
+      orderBy: { measuredAt: 'desc' },
+    });
+    if (latest && latest.id === entry.id) {
+      await prisma.user.update({ where: { id: userId }, data: { weightKg: input.weightKg } });
+    }
+    return serialize(entry);
+  },
+
+  async list(userId: string, limit = 180): Promise<WeightEntryView[]> {
+    const rows = await prisma.weightLog.findMany({
+      where: { userId },
+      orderBy: { measuredAt: 'desc' },
+      take: limit,
+    });
+    return rows.map(serialize);
+  },
+
+  async remove(userId: string, id: string): Promise<void> {
+    const entry = await prisma.weightLog.findUnique({ where: { id } });
+    if (!entry || entry.userId !== userId) throw AppError.notFound('Weight entry not found');
+    await prisma.weightLog.delete({ where: { id } });
+  },
+
+  async stats(userId: string): Promise<WeightStats> {
+    const [entries, user] = await Promise.all([
+      prisma.weightLog.findMany({ where: { userId }, orderBy: { measuredAt: 'desc' } }),
+      prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { heightCm: true } }),
+    ]);
+
+    if (entries.length === 0) {
+      return {
+        latest: null, earliest: null, change: null, min: null, max: null,
+        average7d: null, average30d: null, bmi: null, bmiCategory: null, count: 0,
+      };
+    }
+
+    const values = entries.map((e) => e.weightKg.toNumber());
+    const latest = values[0]!;
+    const earliest = values[values.length - 1]!;
+    const now = Date.now();
+
+    let bmi: number | null = null;
+    let category: string | null = null;
+    if (user.heightCm) {
+      bmi = calculateBmi(latest, user.heightCm.toNumber());
+      category = bmiCategory(bmi);
+    }
+
+    return {
+      latest,
+      earliest,
+      change: round(latest - earliest, 1),
+      min: round(Math.min(...values), 1),
+      max: round(Math.max(...values), 1),
+      average7d: averageSince(entries, now - 7 * 86400 * 1000),
+      average30d: averageSince(entries, now - 30 * 86400 * 1000),
+      bmi,
+      bmiCategory: category,
+      count: entries.length,
+    };
+  },
+};

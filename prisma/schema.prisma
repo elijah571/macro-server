@@ -1,0 +1,322 @@
+// Prisma schema for the Macro backend.
+//
+// ADOPTED from a pre-existing, well-designed PostgreSQL schema via `prisma db
+// pull`, then refined to idiomatic Prisma (PascalCase models / camelCase fields
+// via @map/@@map) and baselined into migration history (prisma/migrations/0_init).
+// The physical database (snake_case names, CHECK constraints, FTS index, partial
+// unique indexes) is UNCHANGED — only the generated client is made idiomatic.
+//
+// Design notes:
+//  - Enum-like columns (role, category, gender, fitnessGoal, unitSystem,
+//    activityLevel) are `text` + CHECK constraints in the DB, so they are typed
+//    as `String` here (no native PG enum) to avoid migration drift. Allowed
+//    values are enforced with Zod at the API boundary (see shared/constants).
+//  - Nutrition/measurement columns are `numeric` → surfaced as `Decimal`.
+//    Services convert these to plain `number` at the API boundary so responses
+//    match the frontend contract.
+//  - CHECK constraints and the `meals` full-text (GIN) + partial-unique barcode
+//    indexes are not expressible in the Prisma schema; they live in the DB and
+//    are recreated by the baseline migration SQL.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email              String    @unique
+  passwordHash       String    @map("password_hash")
+  name               String
+  role               String    @default("user")
+  dailyCalorieGoal   Int       @default(2000) @map("daily_calorie_goal")
+  proteinGoalG       Decimal?  @map("protein_goal_g") @db.Decimal(7, 2)
+  carbsGoalG         Decimal?  @map("carbs_goal_g") @db.Decimal(7, 2)
+  fatGoalG           Decimal?  @map("fat_goal_g") @db.Decimal(7, 2)
+  fiberGoalG         Decimal?  @map("fiber_goal_g") @db.Decimal(7, 2)
+  waterGoalMl        Int       @default(2000) @map("water_goal_ml")
+  dateOfBirth        DateTime? @map("date_of_birth") @db.Date
+  gender             String?
+  heightCm           Decimal?  @map("height_cm") @db.Decimal(5, 2)
+  weightKg           Decimal?  @map("weight_kg") @db.Decimal(6, 2)
+  activityLevel      String?   @map("activity_level")
+  fitnessGoal        String?   @map("fitness_goal")
+  unitSystem         String    @default("metric") @map("unit_system")
+  dietaryPreferences Json      @default("[]") @map("dietary_preferences")
+  foodAllergies      Json      @default("[]") @map("food_allergies")
+  timezone           String    @default("UTC")
+  preferredLanguage  String    @default("en") @map("preferred_language")
+  emailVerifiedAt    DateTime? @map("email_verified_at") @db.Timestamptz(6)
+  failedLoginCount   Int       @default(0) @map("failed_login_count")
+  lockedUntil        DateTime? @map("locked_until") @db.Timestamptz(6)
+  deactivatedAt      DateTime? @map("deactivated_at") @db.Timestamptz(6)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  auditLogs              AuditLog[]
+  diaryEntries           DiaryEntry[]
+  favoriteMeals          FavoriteMeal[]
+  searchHistory          MealSearchHistory[]
+  meals                  Meal[]
+  refreshTokens          RefreshToken[]
+  waterLogs              WaterLog[]
+  weightLogs             WeightLog[]
+  recipes                Recipe[]
+  mealPlans              MealPlan[]
+  devices                Device[]
+  notifications          Notification[]
+  notificationPreference NotificationPreference?
+
+  @@map("users")
+}
+
+model Meal {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId      String?  @map("owner_id") @db.Uuid
+  name         String
+  description  String   @default("")
+  calories     Decimal  @db.Decimal(8, 2)
+  protein      Decimal  @default(0) @db.Decimal(8, 2)
+  carbs        Decimal  @default(0) @db.Decimal(8, 2)
+  fat          Decimal  @default(0) @db.Decimal(8, 2)
+  image        String   @default("")
+  category     String
+  fiber        Decimal  @default(0) @db.Decimal(8, 2)
+  sugar        Decimal  @default(0) @db.Decimal(8, 2)
+  sodiumMg     Decimal  @default(0) @map("sodium_mg") @db.Decimal(8, 2)
+  servingSize  Decimal  @default(100) @map("serving_size") @db.Decimal(8, 2)
+  servingUnit  String   @default("g") @map("serving_unit")
+  brand        String?
+  barcode      String?
+  ingredients  Json     @default("[]")
+  instructions Json     @default("[]")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  owner           User?           @relation(fields: [ownerId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  diaryEntries    DiaryEntry[]
+  favoriteMeals   FavoriteMeal[]
+  mealPlanEntries MealPlanEntry[]
+
+  @@index([category])
+  @@map("meals")
+}
+
+model DiaryEntry {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  mealId       String?  @map("meal_id") @db.Uuid
+  eatenAt      DateTime @default(now()) @map("eaten_at") @db.Timestamptz(6)
+  mealSnapshot Json     @map("meal_snapshot")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  meal Meal? @relation(fields: [mealId], references: [id], onUpdate: NoAction)
+  user User  @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([userId, eatenAt(sort: Desc)], map: "diary_user_time_idx")
+  @@map("diary_entries")
+}
+
+model WaterLog {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  logDate   DateTime @map("log_date") @db.Date
+  amountMl  Int      @map("amount_ml")
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([userId, logDate])
+  @@map("water_logs")
+}
+
+model WeightLog {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  weightKg   Decimal  @map("weight_kg") @db.Decimal(6, 2)
+  measuredAt DateTime @default(now()) @map("measured_at") @db.Timestamptz(6)
+  note       String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([userId, measuredAt(sort: Desc)], map: "weight_user_time_idx")
+  @@map("weight_logs")
+}
+
+model RefreshToken {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  tokenHash  String    @unique @map("token_hash")
+  deviceName String    @default("Unknown device") @map("device_name")
+  userAgent  String?   @map("user_agent")
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@map("refresh_tokens")
+}
+
+model FavoriteMeal {
+  userId    String   @map("user_id") @db.Uuid
+  mealId    String   @map("meal_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  meal Meal @relation(fields: [mealId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([userId, mealId])
+  @@map("favorite_meals")
+}
+
+model MealSearchHistory {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  query     String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([userId, createdAt(sort: Desc)], map: "search_user_created_idx")
+  @@map("meal_search_history")
+}
+
+model AuditLog {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  actorId    String?  @map("actor_id") @db.Uuid
+  action     String
+  targetType String   @map("target_type")
+  targetId   String?  @map("target_id")
+  metadata   Json     @default("{}")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  actor User? @relation(fields: [actorId], references: [id], onUpdate: NoAction)
+
+  @@map("audit_logs")
+}
+
+// --- Phase 10: Recipes & meal planning ---
+
+model Recipe {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId      String   @map("owner_id") @db.Uuid
+  name         String
+  description  String   @default("")
+  category     String?
+  servings     Int      @default(1)
+  image        String   @default("")
+  instructions Json     @default("[]")
+  isPublic     Boolean  @default(false) @map("is_public")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  owner           User               @relation(fields: [ownerId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  ingredients     RecipeIngredient[]
+  mealPlanEntries MealPlanEntry[]
+
+  @@index([ownerId])
+  @@index([isPublic])
+  @@map("recipes")
+}
+
+model RecipeIngredient {
+  id       String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  recipeId String  @map("recipe_id") @db.Uuid
+  name     String
+  amount   Decimal @default(0) @db.Decimal(10, 2)
+  unit     String  @default("g")
+  calories Decimal @default(0) @db.Decimal(8, 2)
+  protein  Decimal @default(0) @db.Decimal(8, 2)
+  carbs    Decimal @default(0) @db.Decimal(8, 2)
+  fat      Decimal @default(0) @db.Decimal(8, 2)
+  position Int     @default(0)
+
+  recipe Recipe @relation(fields: [recipeId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([recipeId])
+  @@map("recipe_ingredients")
+}
+
+model MealPlan {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId   String   @map("owner_id") @db.Uuid
+  name      String
+  startDate DateTime @map("start_date") @db.Date
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  owner   User            @relation(fields: [ownerId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  entries MealPlanEntry[]
+
+  @@index([ownerId])
+  @@map("meal_plans")
+}
+
+model MealPlanEntry {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  mealPlanId String   @map("meal_plan_id") @db.Uuid
+  date       DateTime @db.Date
+  category   String
+  recipeId   String?  @map("recipe_id") @db.Uuid
+  mealId     String?  @map("meal_id") @db.Uuid
+  servings   Decimal  @default(1) @db.Decimal(6, 2)
+
+  plan   MealPlan @relation(fields: [mealPlanId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  recipe Recipe?  @relation(fields: [recipeId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  meal   Meal?    @relation(fields: [mealId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([mealPlanId, date])
+  @@map("meal_plan_entries")
+}
+
+// --- Phase 12: Notifications & devices ---
+
+model Device {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  pushToken  String   @unique @map("push_token")
+  platform   String   @default("expo")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  lastSeenAt DateTime @default(now()) @map("last_seen_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([userId])
+  @@map("devices")
+}
+
+model Notification {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  type         String
+  title        String
+  body         String
+  scheduledFor DateTime? @map("scheduled_for") @db.Timestamptz(6)
+  sentAt       DateTime? @map("sent_at") @db.Timestamptz(6)
+  readAt       DateTime? @map("read_at") @db.Timestamptz(6)
+  metadata     Json      @default("{}")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("notifications")
+}
+
+model NotificationPreference {
+  userId          String  @id @map("user_id") @db.Uuid
+  mealReminders   Boolean @default(true) @map("meal_reminders")
+  waterReminders  Boolean @default(true) @map("water_reminders")
+  weightReminders Boolean @default(true) @map("weight_reminders")
+  breakfastTime   String  @default("08:00") @map("breakfast_time")
+  lunchTime       String  @default("12:30") @map("lunch_time")
+  dinnerTime      String  @default("19:00") @map("dinner_time")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@map("notification_preferences")
+}

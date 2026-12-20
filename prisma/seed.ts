@@ -1,0 +1,123 @@
+import { PrismaClient } from '@prisma/client';
+
+/**
+ * Idempotent seed: global (owner-less, public) meals available to every user.
+ *
+ * Each seed meal has a STABLE UUID so re-running `db:seed` upserts rather than
+ * duplicating. Owner-less meals (ownerId = null) are the shared food catalog;
+ * user-created meals get an ownerId in later phases.
+ */
+const prisma = new PrismaClient();
+
+interface SeedMeal {
+  id: string;
+  name: string;
+  description: string;
+  calories: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+  fiber: number;
+  sugar: number;
+  sodiumMg: number;
+  category: 'Breakfast' | 'Lunch' | 'Dinner' | 'Snacks';
+  ingredients: string[];
+  instructions: string[];
+}
+
+const SEED_MEALS: SeedMeal[] = [
+  {
+    id: '11111111-1111-4111-8111-000000000001',
+    name: 'Oatmeal with Berries',
+    description: 'Rolled oats topped with mixed berries and honey',
+    calories: 320, protein: 10, carbs: 58, fat: 6, fiber: 8, sugar: 18, sodiumMg: 120,
+    category: 'Breakfast',
+    ingredients: ['50g rolled oats', '200ml milk', '80g mixed berries', '1 tsp honey'],
+    instructions: ['Simmer oats in milk for 5 minutes', 'Top with berries and honey'],
+  },
+  {
+    id: '11111111-1111-4111-8111-000000000002',
+    name: 'Scrambled Eggs on Toast',
+    description: 'Two eggs scrambled with wholegrain toast',
+    calories: 340, protein: 20, carbs: 26, fat: 17, fiber: 4, sugar: 3, sodiumMg: 480,
+    category: 'Breakfast',
+    ingredients: ['2 eggs', '2 slices wholegrain bread', '10g butter'],
+    instructions: ['Whisk and scramble eggs', 'Toast bread and serve'],
+  },
+  {
+    id: '11111111-1111-4111-8111-000000000003',
+    name: 'Grilled Chicken Salad',
+    description: 'Mixed greens with grilled chicken breast and vinaigrette',
+    calories: 410, protein: 38, carbs: 14, fat: 22, fiber: 5, sugar: 6, sodiumMg: 520,
+    category: 'Lunch',
+    ingredients: ['150g chicken breast', '100g mixed greens', '1 tbsp olive oil', 'Lemon juice'],
+    instructions: ['Grill chicken', 'Toss greens with dressing', 'Slice chicken over salad'],
+  },
+  {
+    id: '11111111-1111-4111-8111-000000000004',
+    name: 'Turkey Wrap',
+    description: 'Wholewheat wrap with turkey, lettuce and hummus',
+    calories: 450, protein: 30, carbs: 44, fat: 16, fiber: 6, sugar: 5, sodiumMg: 760,
+    category: 'Lunch',
+    ingredients: ['1 wholewheat tortilla', '120g turkey breast', '30g hummus', 'Lettuce'],
+    instructions: ['Spread hummus on wrap', 'Add turkey and lettuce', 'Roll and slice'],
+  },
+  {
+    id: '11111111-1111-4111-8111-000000000005',
+    name: 'Salmon with Quinoa',
+    description: 'Baked salmon fillet with quinoa and steamed broccoli',
+    calories: 560, protein: 42, carbs: 38, fat: 26, fiber: 7, sugar: 4, sodiumMg: 410,
+    category: 'Dinner',
+    ingredients: ['180g salmon fillet', '80g quinoa', '100g broccoli', '1 tsp olive oil'],
+    instructions: ['Bake salmon at 200C for 15 min', 'Cook quinoa', 'Steam broccoli and plate'],
+  },
+  {
+    id: '11111111-1111-4111-8111-000000000006',
+    name: 'Beef Stir-Fry',
+    description: 'Lean beef strips with mixed vegetables and rice',
+    calories: 620, protein: 40, carbs: 62, fat: 20, fiber: 6, sugar: 9, sodiumMg: 890,
+    category: 'Dinner',
+    ingredients: ['150g lean beef', '150g mixed vegetables', '120g cooked rice', 'Soy sauce'],
+    instructions: ['Sear beef', 'Stir-fry vegetables', 'Combine with rice and sauce'],
+  },
+  {
+    id: '11111111-1111-4111-8111-000000000007',
+    name: 'Greek Yogurt & Almonds',
+    description: 'Plain Greek yogurt with a handful of almonds',
+    calories: 220, protein: 18, carbs: 12, fat: 11, fiber: 3, sugar: 8, sodiumMg: 70,
+    category: 'Snacks',
+    ingredients: ['170g Greek yogurt', '20g almonds'],
+    instructions: ['Combine and serve'],
+  },
+  {
+    id: '11111111-1111-4111-8111-000000000008',
+    name: 'Apple with Peanut Butter',
+    description: 'Sliced apple with natural peanut butter',
+    calories: 260, protein: 7, carbs: 30, fat: 14, fiber: 6, sugar: 20, sodiumMg: 110,
+    category: 'Snacks',
+    ingredients: ['1 apple', '20g peanut butter'],
+    instructions: ['Slice apple', 'Serve with peanut butter'],
+  },
+];
+
+async function main(): Promise<void> {
+  for (const meal of SEED_MEALS) {
+    const { id, ingredients, instructions, ...rest } = meal;
+    await prisma.meal.upsert({
+      where: { id },
+      create: { id, ownerId: null, image: '', ingredients, instructions, ...rest },
+      update: { ingredients, instructions, ...rest },
+    });
+  }
+  const count = await prisma.meal.count({ where: { ownerId: null } });
+  // eslint-disable-next-line no-console
+  console.log(`Seed complete: ${count} global meals present.`);
+}
+
+main()
+  .catch((err) => {
+    // eslint-disable-next-line no-console
+    console.error('Seed failed:', err);
+    process.exit(1);
+  })
+  .finally(() => void prisma.$disconnect());
