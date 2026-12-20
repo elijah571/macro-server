@@ -16,10 +16,14 @@ export interface CreateNotificationInput {
 export const notificationsService = {
   /** Registers/moves a push token to this user (tokens are globally unique). */
   async registerDevice(userId: string, input: RegisterDeviceInput): Promise<Device> {
+    const existing = await prisma.device.findUnique({ where: { pushToken: input.pushToken } });
+    if (existing && existing.userId !== userId) {
+      throw AppError.conflict('Push token is already registered to another account');
+    }
     return prisma.device.upsert({
       where: { pushToken: input.pushToken },
-      create: { userId, pushToken: input.pushToken, platform: input.platform },
-      update: { userId, platform: input.platform, lastSeenAt: new Date() },
+      create: { userId, pushToken: input.pushToken, platform: input.platform, ...(input.deviceName ? { deviceName: input.deviceName } : {}) },
+      update: { platform: input.platform, ...(input.deviceName ? { deviceName: input.deviceName } : {}), lastSeenAt: new Date() },
     });
   },
 
@@ -106,11 +110,22 @@ export const notificationsService = {
    * the same slot even if the sweep runs repeatedly).
    */
   async createIfAbsent(userId: string, input: CreateNotificationInput & { scheduledFor: Date }): Promise<Notification | null> {
-    const existing = await prisma.notification.findFirst({
-      where: { userId, type: input.type, scheduledFor: input.scheduledFor },
-    });
-    if (existing) return null;
-    return this.create(userId, input);
+    try {
+      return await prisma.notification.create({
+        data: {
+          userId,
+          type: input.type,
+          title: input.title,
+          body: input.body,
+          scheduledFor: input.scheduledFor,
+          sentAt: new Date(),
+          metadata: (input.metadata ?? {}) as Prisma.InputJsonValue,
+        },
+      });
+    } catch (error) {
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') return null;
+      throw error;
+    }
   },
 
   /** Best-effort Expo push to all of a user's devices. */
@@ -121,14 +136,40 @@ export const notificationsService = {
       .filter((t) => t.startsWith('ExponentPushToken') || t.startsWith('ExpoPushToken'));
     if (expoTokens.length === 0) return;
 
-    try {
-      await fetch(env.EXPO_PUSH_URL, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(expoTokens.map((to) => ({ to, title, body, data, sound: 'default' }))),
-      });
-    } catch (err) {
-      logger.error({ err, userId }, 'Failed to send push notification');
+    let lastError: unknown;
+    let pendingTokens = expoTokens;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        const response = await fetch(env.EXPO_PUSH_URL, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(pendingTokens.map((to) => ({ to, title, body, data, sound: 'default' }))),
+        });
+        if (!response.ok) throw new Error(`Expo Push API returned HTTP ${response.status}`);
+        const payload = await response.json() as { data?: { status?: string; details?: { error?: string } }[] };
+        const tickets = payload.data ?? [];
+        if (tickets.length !== pendingTokens.length) throw new Error('Expo Push API returned an incomplete ticket response');
+        const invalidTokens: string[] = [];
+        const retryTokens: string[] = [];
+        tickets.forEach((ticket, index) => {
+          const token = pendingTokens[index];
+          if (!token || ticket.status !== 'error') return;
+          if (ticket.details?.error === 'DeviceNotRegistered') invalidTokens.push(token);
+          else retryTokens.push(token);
+        });
+        if (invalidTokens.length) {
+          await prisma.device.deleteMany({ where: { userId, pushToken: { in: invalidTokens } } });
+        }
+        if (retryTokens.length === 0) return;
+        pendingTokens = retryTokens;
+        throw new Error('Expo Push API reported a delivery error');
+        return;
+      } catch (err) {
+        lastError = err;
+        if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 300 * (2 ** attempt)));
+      }
     }
+    logger.error({ err: lastError, userId }, 'Failed to send push notification after retries');
+    throw lastError;
   },
 };

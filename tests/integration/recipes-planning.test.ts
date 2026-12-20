@@ -85,6 +85,11 @@ describe('Meal planning', () => {
 
     const shopping = await request(app).get(`/api/v1/meal-plans/${planId}/shopping-list`).set(auth);
     expect(shopping.body.data.items[0]).toMatchObject({ name: 'Lettuce', amount: 200 }); // 100 * 2
+    const entryId = withEntry.body.data.entries[0].id as string;
+    const removed = await request(app).delete(`/api/v1/meal-plans/${planId}/entries/${entryId}`).set(auth);
+    expect(removed.status).toBe(200);
+    const emptyShopping = await request(app).get(`/api/v1/meal-plans/${planId}/shopping-list`).set(auth);
+    expect(emptyShopping.body.data.items).toHaveLength(0);
   });
 
   it('rejects an entry with neither recipe nor meal (400)', async () => {

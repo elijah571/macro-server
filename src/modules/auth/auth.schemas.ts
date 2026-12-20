@@ -17,6 +17,9 @@ export const registerSchema = z.object({
   name: z.string().trim().min(1, 'Name is required').max(100),
   email,
   password,
+  timezone: z.string().refine((value) => {
+    try { Intl.DateTimeFormat('en-US', { timeZone: value }); return true; } catch { return false; }
+  }, 'Invalid IANA timezone').optional(),
 });
 
 export const loginSchema = z.object({

@@ -3,6 +3,9 @@ import request from 'supertest';
 import { randomUUID } from 'node:crypto';
 import { createApp } from '../../src/app.js';
 import { prisma } from '../../src/shared/infrastructure/prisma.js';
+import { serializeMeal } from '../../src/modules/meals/meals.types.js';
+import { signAccessToken } from '../../src/shared/security/tokens.js';
+import { Prisma } from '@prisma/client';
 
 const app = createApp();
 const RUN = randomUUID().slice(0, 8);
@@ -105,5 +108,40 @@ describe('Diary', () => {
       .set('Authorization', `Bearer ${token}`)
       .send({ mealId: randomUUID() });
     expect(res.status).toBe(404);
+  });
+
+  it('uses the account timezone for day grouping across a midnight and DST boundary', async () => {
+    const res = await request(app).post('/api/v1/auth/register').send({
+      name: 'timezone', email: emailFor('timezone'), password: PASSWORD, timezone: 'America/Los_Angeles',
+    });
+    const auth = { Authorization: `Bearer ${res.body.data.accessToken as string}` };
+    await request(app).post('/api/v1/diary').set(auth).send({ mealId, eatenAt: '2026-12-21T07:30:00Z' });
+    const december = await request(app).get('/api/v1/diary/day?date=2026-12-20').set(auth);
+    expect(december.body.data.entries).toHaveLength(1);
+    expect(december.body.data.date).toBe('2026-12-20');
+
+    await request(app).post('/api/v1/diary').set(auth).send({ mealId, eatenAt: '2026-03-08T07:59:00Z' });
+    await request(app).post('/api/v1/diary').set(auth).send({ mealId, eatenAt: '2026-03-08T08:01:00Z' });
+    const beforeDstMidnight = await request(app).get('/api/v1/diary/day?date=2026-03-07').set(auth);
+    const afterDstMidnight = await request(app).get('/api/v1/diary/day?date=2026-03-08').set(auth);
+    expect(beforeDstMidnight.body.data.entries).toHaveLength(1);
+    expect(afterDstMidnight.body.data.entries).toHaveLength(1);
+  });
+
+  it('paginates history beyond the previous 500-entry cap', async () => {
+    const user = await prisma.user.create({ data: { name: 'history page', email: emailFor('history-page'), passwordHash: 'test-hash' } });
+    const meal = await prisma.meal.findUniqueOrThrow({ where: { id: mealId } });
+    await prisma.diaryEntry.createMany({
+      data: Array.from({ length: 501 }, (_, index) => ({
+        userId: user.id, mealId, eatenAt: new Date(Date.UTC(2025, 0, 1, 0, 0, index % 60) + index * 1000),
+        mealSnapshot: serializeMeal(meal) as unknown as Prisma.InputJsonValue,
+      })),
+    });
+    const auth = { Authorization: `Bearer ${signAccessToken(user.id, user.role)}` };
+    const first = await request(app).get('/api/v1/diary/history?page=1&pageSize=100').set(auth);
+    const sixth = await request(app).get('/api/v1/diary/history?page=6&pageSize=100').set(auth);
+    expect(first.body.data.items).toHaveLength(100);
+    expect(sixth.body.data.items).toHaveLength(1);
+    expect(sixth.body.data.total).toBe(501);
   });
 });

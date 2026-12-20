@@ -8,22 +8,34 @@ import { REMINDERS_QUEUE, type ReminderJob } from './notifications.queue.js';
 import { notificationsService } from './notifications.service.js';
 
 /** Builds the UTC Date for a local HH:MM time today in a timezone. */
-function scheduledForToday(tz: string, hhmm: string): Date {
-  const dateStr = localDateString(tz);
-  // Reuse the day-start logic by constructing from the local date + time.
-  const asUtc = new Date(`${dateStr}T${hhmm}:00Z`);
-  const localeInTz = new Date(asUtc.toLocaleString('en-US', { timeZone: tz }));
-  const localeInUtc = new Date(asUtc.toLocaleString('en-US', { timeZone: 'UTC' }));
-  return new Date(asUtc.getTime() + (localeInUtc.getTime() - localeInTz.getTime()));
-}
-
-function localHhmm(tz: string): string {
-  return new Intl.DateTimeFormat('en-GB', {
-    timeZone: tz,
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(new Date());
+export function scheduledForDate(tz: string, dateStr: string, hhmm: string): Date {
+  const [year, month, day] = dateStr.split('-').map(Number);
+  const [hour, minute] = hhmm.split(':').map(Number);
+  const desiredLocal = Date.UTC(year!, month! - 1, day!, hour!, minute!);
+  let candidate = new Date(desiredLocal);
+  const formatter = new Intl.DateTimeFormat('en-GB', {
+    timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  });
+  let closestAfterGap: { date: Date; difference: number } | null = null;
+  // Offset can change on the target date. Correct iteratively using the actual
+  // local wall clock at the candidate instant instead of assuming midnight's offset.
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const parts = Object.fromEntries(formatter.formatToParts(candidate).map((part) => [part.type, part.value]));
+    const actualLocal = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour), Number(parts.minute));
+    const correction = desiredLocal - actualLocal;
+    if (correction === 0) return candidate;
+    if (actualLocal > desiredLocal) {
+      const difference = actualLocal - desiredLocal;
+      if (!closestAfterGap || difference < closestAfterGap.difference) {
+        closestAfterGap = { date: candidate, difference };
+      }
+    }
+    candidate = new Date(candidate.getTime() + correction);
+  }
+  // A requested wall time in the spring DST gap does not exist. The final
+  // iteration intentionally resolves it to the next valid local time.
+  return closestAfterGap?.date ?? candidate;
 }
 
 /**
@@ -38,19 +50,26 @@ export async function reminderSweep(): Promise<number> {
 
   for (const pref of prefs) {
     const tz = pref.user.timezone;
-    const nowMinutes = toMinutes(localHhmm(tz));
+    const now = new Date();
 
-    const due: { enabled: boolean; time: string; type: string; title: string; body: string }[] = [
-      { enabled: pref.mealReminders, time: pref.breakfastTime, type: 'reminder.breakfast', title: 'Breakfast time', body: 'Log your breakfast in Macro.' },
-      { enabled: pref.mealReminders, time: pref.lunchTime, type: 'reminder.lunch', title: 'Lunch time', body: 'Log your lunch in Macro.' },
-      { enabled: pref.mealReminders, time: pref.dinnerTime, type: 'reminder.dinner', title: 'Dinner time', body: 'Log your dinner in Macro.' },
+    const due: { enabled: boolean; time: string; type: string; title: string; body: string; url: string }[] = [
+      { enabled: pref.mealReminders, time: pref.breakfastTime, type: 'reminder.breakfast', title: 'Breakfast time', body: 'Log your breakfast in Macro.', url: '/diary' },
+      { enabled: pref.mealReminders, time: pref.lunchTime, type: 'reminder.lunch', title: 'Lunch time', body: 'Log your lunch in Macro.', url: '/diary' },
+      { enabled: pref.mealReminders, time: pref.dinnerTime, type: 'reminder.dinner', title: 'Dinner time', body: 'Log your dinner in Macro.', url: '/diary' },
+      { enabled: pref.waterReminders, time: pref.waterTime, type: 'reminder.water', title: 'Water break', body: 'Take a moment to log your water.', url: '/water' },
+      { enabled: pref.weightReminders, time: pref.weightTime, type: 'reminder.weight', title: 'Weight check-in', body: 'Log your weight in Macro.', url: '/weight-log' },
     ];
 
     for (const r of due) {
       if (!r.enabled) continue;
-      const diff = nowMinutes - toMinutes(r.time);
-      if (diff < 0 || diff >= 5) continue; // only within the 5-minute window after the slot
-      const scheduledFor = scheduledForToday(tz, r.time);
+      const candidateDates = [
+        localDateString(tz, now),
+        localDateString(tz, new Date(now.getTime() - 36 * 60 * 60 * 1000)),
+      ];
+      const scheduledFor = candidateDates
+        .map((date) => scheduledForDate(tz, date, r.time))
+        .find((scheduled) => now.getTime() >= scheduled.getTime() && now.getTime() - scheduled.getTime() < 5 * 60 * 1000);
+      if (!scheduledFor) continue;
       const notification = await notificationsService.createIfAbsent(pref.userId, {
         type: r.type,
         title: r.title,
@@ -59,16 +78,11 @@ export async function reminderSweep(): Promise<number> {
       });
       if (notification) {
         created += 1;
-        await notificationsService.sendPush(pref.userId, r.title, r.body, { type: r.type });
+        await notificationsService.sendPush(pref.userId, r.title, r.body, { type: r.type, url: r.url });
       }
     }
   }
   return created;
-}
-
-function toMinutes(hhmm: string): number {
-  const [h, m] = hhmm.split(':').map(Number);
-  return (h ?? 0) * 60 + (m ?? 0);
 }
 
 let worker: Worker<ReminderJob> | null = null;

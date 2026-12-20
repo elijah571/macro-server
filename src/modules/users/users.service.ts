@@ -4,6 +4,7 @@ import { writeAudit } from '../../shared/infrastructure/audit.js';
 import { AppError } from '../../shared/errors/AppError.js';
 import { verifyPassword } from '../../shared/security/password.js';
 import { nutritionService } from '../nutrition/nutrition.service.js';
+import { analyticsService } from '../analytics/analytics.service.js';
 import type {
   UpdateProfileInput,
   UpdateSettingsInput,
@@ -42,6 +43,9 @@ export const usersService = {
     // Absent keys are `undefined`, which Prisma treats as "leave unchanged".
     const data = input as Prisma.UserUpdateInput;
     const updated = await prisma.user.update({ where: { id: userId }, data });
+    if (input.timezone !== undefined || TARGET_AFFECTING_FIELDS.some((f) => input[f] !== undefined)) {
+      analyticsService.invalidateDashboard(userId);
+    }
 
     // If any target-affecting measurement changed, recompute nutrition goals
     // (§7 — automatic recalculation). Best-effort: skipped if profile is still
@@ -63,7 +67,9 @@ export const usersService = {
 
   async updateSettings(userId: string, input: UpdateSettingsInput): Promise<User> {
     await getUserOrThrow(userId);
-    return prisma.user.update({ where: { id: userId }, data: input as Prisma.UserUpdateInput });
+    const updated = await prisma.user.update({ where: { id: userId }, data: input as Prisma.UserUpdateInput });
+    analyticsService.invalidateDashboard(userId);
+    return updated;
   },
 
   /** Soft action: deactivates the account and revokes all sessions. Reversible by an admin (Phase 13). */

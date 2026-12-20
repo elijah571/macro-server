@@ -3,8 +3,9 @@ import { z } from 'zod';
 import { sendSuccess } from '../../shared/http/response.js';
 import { AppError } from '../../shared/errors/AppError.js';
 import { diaryService } from './diary.service.js';
+import { localDateString } from '../../shared/utils/datetime.js';
 import { serializeDiaryEntry } from './diary.types.js';
-import { diaryDateQuerySchema, type CreateDiaryEntryInput, type UpdateDiaryEntryInput } from './diary.schemas.js';
+import { diaryDateQuerySchema, diaryHistoryQuerySchema, type CreateDiaryEntryInput, type UpdateDiaryEntryInput } from './diary.schemas.js';
 
 const uuid = z.string().uuid();
 
@@ -24,6 +25,17 @@ export const diaryController = {
   async list(req: Request, res: Response): Promise<void> {
     const entries = await diaryService.list(requireUserId(req));
     sendSuccess(res, entries.map(serializeDiaryEntry));
+  },
+
+  async history(req: Request, res: Response): Promise<void> {
+    const query = diaryHistoryQuerySchema.parse(req.query);
+    const userId = requireUserId(req);
+    const { items, total } = await diaryService.history(userId, query.page, query.pageSize);
+    const timezone = await diaryService.userTimezone(userId);
+    sendSuccess(res, {
+      items: items.map((entry) => ({ ...serializeDiaryEntry(entry), localDate: localDateString(timezone, entry.eatenAt) })),
+      total, page: query.page, pageSize: query.pageSize,
+    });
   },
 
   async listForDate(req: Request, res: Response): Promise<void> {

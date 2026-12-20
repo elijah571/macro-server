@@ -3,6 +3,8 @@ import { prisma } from '../../shared/infrastructure/prisma.js';
 import { AppError } from '../../shared/errors/AppError.js';
 import { calculateBmi, bmiCategory } from '../nutrition/nutrition.formulas.js';
 import { round } from '../../shared/utils/measurements.js';
+import { analyticsService } from '../analytics/analytics.service.js';
+import { nutritionService } from '../nutrition/nutrition.service.js';
 
 /**
  * Weight & body tracking (§11). Weights are stored in kg (canonical); clients
@@ -52,23 +54,19 @@ function averageSince(entries: WeightLog[], sinceMs: number): number | null {
 
 export const weightService = {
   async create(userId: string, input: CreateWeightInput): Promise<WeightEntryView> {
-    const entry = await prisma.weightLog.create({
-      data: {
-        userId,
-        weightKg: input.weightKg,
-        measuredAt: input.measuredAt ?? new Date(),
-        note: input.note ?? null,
-      },
+    const entry = await prisma.$transaction(async (tx) => {
+      // Lock the owning user row so concurrent create/delete operations for
+      // this account serialize while selecting the current latest measurement.
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId}::uuid FOR UPDATE`;
+      const created = await tx.weightLog.create({
+        data: { userId, weightKg: input.weightKg, measuredAt: input.measuredAt ?? new Date(), note: input.note ?? null },
+      });
+      const latest = await tx.weightLog.findFirst({ where: { userId }, orderBy: [{ measuredAt: 'desc' }, { id: 'desc' }] });
+      await tx.user.update({ where: { id: userId }, data: { weightKg: latest?.weightKg ?? null } });
+      return created;
     });
-    // Keep the profile's current weight in sync with the latest measurement so
-    // nutrition targets stay accurate (§7 recalculation is driven by profile).
-    const latest = await prisma.weightLog.findFirst({
-      where: { userId },
-      orderBy: { measuredAt: 'desc' },
-    });
-    if (latest && latest.id === entry.id) {
-      await prisma.user.update({ where: { id: userId }, data: { weightKg: input.weightKg } });
-    }
+    try { await nutritionService.recalculateIfPossible(userId); } catch { /* Preserve the weight write if the profile is incomplete. */ }
+    analyticsService.invalidateDashboard(userId);
     return serialize(entry);
   },
 
@@ -82,9 +80,17 @@ export const weightService = {
   },
 
   async remove(userId: string, id: string): Promise<void> {
-    const entry = await prisma.weightLog.findUnique({ where: { id } });
-    if (!entry || entry.userId !== userId) throw AppError.notFound('Weight entry not found');
-    await prisma.weightLog.delete({ where: { id } });
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId}::uuid FOR UPDATE`;
+      const entry = await tx.weightLog.findUnique({ where: { id } });
+      if (!entry || entry.userId !== userId) throw AppError.notFound('Weight entry not found');
+      await tx.weightLog.delete({ where: { id } });
+      const latest = await tx.weightLog.findFirst({ where: { userId }, orderBy: [{ measuredAt: 'desc' }, { id: 'desc' }] });
+      // No remaining log is the established fallback: clear the profile value.
+      await tx.user.update({ where: { id: userId }, data: { weightKg: latest?.weightKg ?? null } });
+    });
+    try { await nutritionService.recalculateIfPossible(userId); } catch { /* Preserve the deletion if the profile is incomplete. */ }
+    analyticsService.invalidateDashboard(userId);
   },
 
   async stats(userId: string): Promise<WeightStats> {

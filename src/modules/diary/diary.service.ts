@@ -22,6 +22,14 @@ export const diaryService = {
     });
   },
 
+  async history(userId: string, page: number, pageSize: number): Promise<{ items: DiaryEntry[]; total: number }> {
+    const [items, total] = await prisma.$transaction([
+      prisma.diaryEntry.findMany({ where: { userId }, orderBy: { eatenAt: 'desc' }, skip: (page - 1) * pageSize, take: pageSize }),
+      prisma.diaryEntry.count({ where: { userId } }),
+    ]);
+    return { items, total };
+  },
+
   /** Entries for a single local calendar day (user timezone). */
   async listForDate(userId: string, date?: string): Promise<{ date: string; entries: DiaryEntry[] }> {
     const tz = await this.userTimezone(userId);

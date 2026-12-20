@@ -113,6 +113,7 @@ notificationsRouter.post(
         title: 'Test notification',
         body: 'Your Macro notifications are working (queued delivery unavailable).',
       });
+      await notificationsService.sendPush(userId, 'Test notification', 'Your Macro notifications are working.');
     }
     sendSuccess(res, { queued }, { message: 'Test notification dispatched' });
   }),

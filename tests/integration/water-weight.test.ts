@@ -82,4 +82,20 @@ describe('Weight tracking', () => {
     const res = await request(app).post('/api/v1/weight').set('Authorization', `Bearer ${token}`).send({ weightKg: 0 });
     expect(res.status).toBe(400);
   });
+
+  it('keeps profile weight synchronized when deleting newest, older, and final entries', async () => {
+    const token = await newUser('weight-delete');
+    const auth = { Authorization: `Bearer ${token}` };
+    const user = await prisma.user.findFirstOrThrow({ where: { email: emailFor('weight-delete') } });
+    const first = await request(app).post('/api/v1/weight').set(auth).send({ weightKg: 81, measuredAt: '2026-01-01T10:00:00Z' });
+    const second = await request(app).post('/api/v1/weight').set(auth).send({ weightKg: 79, measuredAt: '2026-02-01T10:00:00Z' });
+    const latest = await request(app).post('/api/v1/weight').set(auth).send({ weightKg: 77, measuredAt: '2026-03-01T10:00:00Z' });
+
+    await request(app).delete(`/api/v1/weight/${latest.body.data.id}`).set(auth);
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).weightKg?.toNumber()).toBe(79);
+    await request(app).delete(`/api/v1/weight/${first.body.data.id}`).set(auth);
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).weightKg?.toNumber()).toBe(79);
+    await request(app).delete(`/api/v1/weight/${second.body.data.id}`).set(auth);
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).weightKg).toBeNull();
+  });
 });

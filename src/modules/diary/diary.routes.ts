@@ -11,6 +11,7 @@ export const diaryRouter = Router();
 diaryRouter.use(authenticate);
 
 diaryRouter.get('/', asyncHandler(diaryController.list));
+diaryRouter.get('/history', asyncHandler(diaryController.history));
 diaryRouter.get('/day', asyncHandler(diaryController.listForDate));
 diaryRouter.get('/summary', asyncHandler(diaryController.summary));
 diaryRouter.post('/', validateBody(createDiaryEntrySchema), asyncHandler(diaryController.create));

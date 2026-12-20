@@ -69,7 +69,7 @@ export const authService = {
 
     const passwordHash = await hashPassword(input.password);
     const user = await prisma.user.create({
-      data: { name: input.name, email: input.email, passwordHash },
+      data: { name: input.name, email: input.email, passwordHash, ...(input.timezone ? { timezone: input.timezone } : {}) },
     });
 
     const session = await issueSession(user, device);
@@ -168,10 +168,14 @@ export const authService = {
     }
 
     return prisma.$transaction(async (tx) => {
-      await tx.refreshToken.update({
-        where: { id: stored.id },
+      // Compare-and-swap prevents two requests that both read the active row
+      // from successfully rotating it. The mobile client coalesces requests;
+      // this remains the server-side invariant for other clients and retries.
+      const rotation = await tx.refreshToken.updateMany({
+        where: { id: stored.id, revokedAt: null, expiresAt: { gt: new Date() } },
         data: { revokedAt: new Date() },
       });
+      if (rotation.count !== 1) throw AppError.unauthorized('Refresh token has already been used');
       return issueSession(user, { userAgent: device.userAgent, deviceName: stored.deviceName }, tx);
     });
   },

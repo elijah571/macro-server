@@ -25,5 +25,10 @@ export const diaryDateQuerySchema = z.object({
     .optional(),
 });
 
+export const diaryHistoryQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(50),
+});
+
 export type CreateDiaryEntryInput = z.infer<typeof createDiaryEntrySchema>;
 export type UpdateDiaryEntryInput = z.infer<typeof updateDiaryEntrySchema>;

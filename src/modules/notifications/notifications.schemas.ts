@@ -5,6 +5,7 @@ const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Time must be HH:MM (
 export const registerDeviceSchema = z.object({
   pushToken: z.string().trim().min(1).max(256),
   platform: z.enum(['expo', 'ios', 'android']).default('expo'),
+  deviceName: z.string().trim().max(120).optional(),
 });
 
 export const updatePreferencesSchema = z
@@ -15,6 +16,8 @@ export const updatePreferencesSchema = z
     breakfastTime: time,
     lunchTime: time,
     dinnerTime: time,
+    waterTime: time,
+    weightTime: time,
   })
   .partial()
   .refine((v) => Object.keys(v).length > 0, 'At least one preference must be provided');
