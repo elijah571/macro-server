@@ -45,7 +45,7 @@ export function signAccessToken(userId: string, role: string): string {
 export function verifyAccessToken(token: string): AccessTokenPayload {
   let decoded: unknown;
   try {
-    decoded = jwt.verify(token, env.JWT_SECRET);
+    decoded = jwt.verify(token, env.JWT_SECRET, { algorithms: ['HS256'] });
   } catch {
     throw AppError.unauthorized('Invalid or expired access token');
   }
@@ -90,7 +90,7 @@ export interface PurposeTokenPayload {
 export function verifyPurposeToken(purpose: TokenPurpose, token: string): PurposeTokenPayload {
   let decoded: unknown;
   try {
-    decoded = jwt.verify(token, purposeSecret(purpose));
+    decoded = jwt.verify(token, purposeSecret(purpose), { algorithms: ['HS256'] });
   } catch {
     throw AppError.badRequest('Invalid or expired token');
   }
