@@ -13,6 +13,31 @@ export interface CreateNotificationInput {
   metadata?: Record<string, unknown>;
 }
 
+export interface PreferencesView {
+  mealReminders: boolean;
+  waterReminders: boolean;
+  weightReminders: boolean;
+  breakfastTime: string;
+  lunchTime: string;
+  dinnerTime: string;
+  waterTime: string;
+  weightTime: string;
+}
+
+/** Maps a NotificationPreference row to the public shape (drops userId). */
+export function serializePreferences(pref: NotificationPreference): PreferencesView {
+  return {
+    mealReminders: pref.mealReminders,
+    waterReminders: pref.waterReminders,
+    weightReminders: pref.weightReminders,
+    breakfastTime: pref.breakfastTime,
+    lunchTime: pref.lunchTime,
+    dinnerTime: pref.dinnerTime,
+    waterTime: pref.waterTime,
+    weightTime: pref.weightTime,
+  };
+}
+
 export const notificationsService = {
   /** Registers/moves a push token to this user (tokens are globally unique). */
   async registerDevice(userId: string, input: RegisterDeviceInput): Promise<Device> {
