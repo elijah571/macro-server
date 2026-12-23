@@ -6,7 +6,7 @@ import { authenticate } from '../../shared/middleware/authenticate.js';
 import { validateBody } from '../../shared/middleware/validate.js';
 import { sendSuccess } from '../../shared/http/response.js';
 import { AppError } from '../../shared/errors/AppError.js';
-import { notificationsService } from './notifications.service.js';
+import { notificationsService, serializePreferences } from './notifications.service.js';
 import { enqueueSend } from './notifications.queue.js';
 import {
   registerDeviceSchema,
@@ -60,7 +60,8 @@ notificationsRouter.delete(
 notificationsRouter.get(
   '/preferences',
   asyncHandler(async (req: Request, res: Response) => {
-    sendSuccess(res, await notificationsService.getPreferences(requireUserId(req)));
+    const prefs = await notificationsService.getPreferences(requireUserId(req));
+    sendSuccess(res, serializePreferences(prefs));
   }),
 );
 notificationsRouter.patch(
@@ -68,7 +69,7 @@ notificationsRouter.patch(
   validateBody(updatePreferencesSchema),
   asyncHandler(async (req: Request, res: Response) => {
     const prefs = await notificationsService.updatePreferences(requireUserId(req), req.body as UpdatePreferencesInput);
-    sendSuccess(res, prefs, { message: 'Preferences updated' });
+    sendSuccess(res, serializePreferences(prefs), { message: 'Preferences updated' });
   }),
 );
 
