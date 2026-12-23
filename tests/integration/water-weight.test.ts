@@ -48,6 +48,19 @@ describe('Water — /water/today', () => {
     expect(add.body.data.amountMl).toBe(500);
   });
 
+  it('rejects an /add delta that would drive the total below zero (400)', async () => {
+    const token = await newUser('water-underflow');
+    await request(app).put('/api/v1/water/today').set('Authorization', `Bearer ${token}`).send({ amountMl: 200 });
+    const res = await request(app)
+      .post('/api/v1/water/today/add')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ amountMl: -500 });
+    expect(res.status).toBe(400);
+    // The stored total is unchanged.
+    const get = await request(app).get('/api/v1/water/today').set('Authorization', `Bearer ${token}`);
+    expect(get.body.data.amountMl).toBe(200);
+  });
+
   it('rejects invalid amounts', async () => {
     const token = await newUser('water-bad');
     const res = await request(app)
