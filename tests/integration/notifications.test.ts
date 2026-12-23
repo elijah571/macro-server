@@ -71,13 +71,16 @@ describe('Notifications', () => {
     const token = await newUser('reminder-sweep');
     const auth = { Authorization: `Bearer ${token}` };
     await request(app).patch('/api/v1/users/me').set(auth).send({ timezone: 'UTC' });
-    const currentTime = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
+    // Pin a deterministic instant so the test never depends on the real clock.
+    // All three reminder times are set to this instant's UTC HH:MM so each is due.
+    const fixedNow = new Date('2026-06-15T08:00:00.000Z');
+    const reminderTime = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit', hour12: false }).format(fixedNow);
     await request(app).patch('/api/v1/notifications/preferences').set(auth).send({
       mealReminders: true, waterReminders: true, weightReminders: true,
-      waterTime: currentTime, weightTime: currentTime,
+      breakfastTime: reminderTime, waterTime: reminderTime, weightTime: reminderTime,
     });
-    await reminderSweep();
-    await reminderSweep();
+    await reminderSweep(fixedNow);
+    await reminderSweep(fixedNow);
     const list = await request(app).get('/api/v1/notifications').set(auth);
     const types = list.body.data.items.map((item: { type: string }) => item.type);
     expect(types.filter((type: string) => type === 'reminder.water')).toHaveLength(1);
