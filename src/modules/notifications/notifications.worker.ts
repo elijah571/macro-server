@@ -43,14 +43,16 @@ export function scheduledForDate(tz: string, dateStr: string, hhmm: string): Dat
  * created at most once (createIfAbsent). Matches reminder times within the
  * sweep window — because the sweep runs every 5 minutes, a time "is due" when
  * the current local HH:MM is within 5 minutes after the configured time.
+ *
+ * `now` is injectable so tests can pin a deterministic instant instead of
+ * depending on the real wall clock.
  */
-export async function reminderSweep(): Promise<number> {
+export async function reminderSweep(now: Date = new Date()): Promise<number> {
   const prefs = await prisma.notificationPreference.findMany({ include: { user: true } });
   let created = 0;
 
   for (const pref of prefs) {
     const tz = pref.user.timezone;
-    const now = new Date();
 
     const due: { enabled: boolean; time: string; type: string; title: string; body: string; url: string }[] = [
       { enabled: pref.mealReminders, time: pref.breakfastTime, type: 'reminder.breakfast', title: 'Breakfast time', body: 'Log your breakfast in Macro.', url: '/diary' },
