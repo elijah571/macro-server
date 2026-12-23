@@ -80,7 +80,14 @@ export async function reminderSweep(now: Date = new Date()): Promise<number> {
       });
       if (notification) {
         created += 1;
-        await notificationsService.sendPush(pref.userId, r.title, r.body, { type: r.type, url: r.url });
+        // Best-effort: a single user's push failure (e.g. a dead Expo token)
+        // must not abort the sweep for every other user. The notification row
+        // is already persisted; delivery is retried on the next sweep.
+        try {
+          await notificationsService.sendPush(pref.userId, r.title, r.body, { type: r.type, url: r.url });
+        } catch (err) {
+          logger.error({ err, userId: pref.userId, type: r.type }, 'Reminder push failed; continuing sweep');
+        }
       }
     }
   }
