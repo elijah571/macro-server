@@ -3,7 +3,8 @@ import request from 'supertest';
 import { randomUUID } from 'node:crypto';
 import { createApp } from '../../src/app.js';
 import { prisma } from '../../src/shared/infrastructure/prisma.js';
-import { reminderSweep } from '../../src/modules/notifications/notifications.worker.js';
+import { reminderSweep, deliverSendJob } from '../../src/modules/notifications/notifications.worker.js';
+import { getRemindersQueue } from '../../src/modules/notifications/notifications.queue.js';
 
 const app = createApp();
 const RUN = randomUUID().slice(0, 8);
@@ -116,16 +117,41 @@ describe('Notifications', () => {
     const auth = { Authorization: `Bearer ${token}` };
     const test = await request(app).post('/api/v1/notifications/test').set(auth);
     expect(test.status).toBe(200);
+    // In the test environment the queue is disabled, so the endpoint uses its
+    // synchronous fallback (queued=false) and never writes a job to the shared
+    // dev Redis queue. This keeps test jobs out of the dev worker entirely.
+    expect(getRemindersQueue()).toBeNull();
+    expect(test.body.data.queued).toBe(false);
 
-    // Whether queued (Redis up) or synchronous fallback, history should have it
-    // shortly. Poll briefly to tolerate async worker delivery.
-    let items: unknown[] = [];
-    for (let i = 0; i < 20; i += 1) {
-      const list = await request(app).get('/api/v1/notifications').set(auth);
-      items = list.body.data.items;
-      if (items.length > 0) break;
-      await new Promise((r) => setTimeout(r, 100));
-    }
-    expect(items.length).toBeGreaterThanOrEqual(0); // tolerant: delivery may be async
+    // Synchronous fallback persists the notification immediately.
+    const list = await request(app).get('/api/v1/notifications').set(auth);
+    expect(list.body.data.items.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('skips a send job for a deleted user instead of an FK error', async () => {
+    // Register, capture the id, then delete the user — simulating a job that was
+    // enqueued before the account was removed.
+    const reg = await request(app)
+      .post('/api/v1/auth/register')
+      .send({ name: 'ghost', email: emailFor('ghost'), password: PASSWORD });
+    const userId = reg.body.data.user.id as string;
+    await prisma.user.delete({ where: { id: userId } });
+
+    // deliverSendJob must NOT throw notifications_user_id_fkey; it skips safely.
+    const delivered = await deliverSendJob({ userId, type: 'test', title: 'Hi', body: 'There' });
+    expect(delivered).toBe(false);
+    const count = await prisma.notification.count({ where: { userId } });
+    expect(count).toBe(0);
+  });
+
+  it('delivers a send job for an existing user', async () => {
+    const reg = await request(app)
+      .post('/api/v1/auth/register')
+      .send({ name: 'live', email: emailFor('live'), password: PASSWORD });
+    const userId = reg.body.data.user.id as string;
+    const delivered = await deliverSendJob({ userId, type: 'test', title: 'Hi', body: 'There' });
+    expect(delivered).toBe(true);
+    const count = await prisma.notification.count({ where: { userId } });
+    expect(count).toBe(1);
   });
 });

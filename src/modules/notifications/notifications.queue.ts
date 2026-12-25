@@ -1,5 +1,6 @@
 import { Queue } from 'bullmq';
 import { getRedis } from '../../shared/infrastructure/redis.js';
+import { isTest } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
 
 /**
@@ -16,6 +17,12 @@ export type ReminderJob =
 let queue: Queue<ReminderJob> | null = null;
 
 export function getRemindersQueue(): Queue<ReminderJob> | null {
+  // Never enqueue from the test suite: tests share the dev `.env` (same Redis,
+  // same queue name) and delete their throwaway users in teardown, so a job
+  // left in the queue would later fail the dev worker with a user FK violation.
+  // Returning null makes enqueue callers use their synchronous fallback instead,
+  // keeping test jobs entirely out of the dev Redis queue.
+  if (isTest) return null;
   if (queue) return queue;
   const connection = getRedis();
   if (!connection) return null;

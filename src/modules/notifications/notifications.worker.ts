@@ -94,6 +94,37 @@ export async function reminderSweep(now: Date = new Date()): Promise<number> {
   return created;
 }
 
+/**
+ * Delivers a one-off 'send' notification job. Returns false (and does nothing)
+ * when the target user no longer exists, so a job enqueued before the user was
+ * deleted is skipped safely instead of violating notifications_user_id_fkey and
+ * being retried forever. Exported so the behaviour is unit-testable.
+ */
+export async function deliverSendJob(payload: {
+  userId: string;
+  type: string;
+  title: string;
+  body: string;
+}): Promise<boolean> {
+  const user = await prisma.user.findUnique({
+    where: { id: payload.userId },
+    select: { id: true },
+  });
+  if (!user) {
+    logger.warn({ userId: payload.userId }, 'Skipping notification job for deleted user');
+    return false;
+  }
+  await notificationsService.create(payload.userId, {
+    type: payload.type,
+    title: payload.title,
+    body: payload.body,
+  });
+  await notificationsService.sendPush(payload.userId, payload.title, payload.body, {
+    type: payload.type,
+  });
+  return true;
+}
+
 let worker: Worker<ReminderJob> | null = null;
 
 /** Starts the in-process notification worker (server.ts only). */
@@ -118,8 +149,7 @@ export function startNotificationWorker(): Worker<ReminderJob> | null {
       }
       if (job.data.kind === 'send') {
         const { userId, type, title, body } = job.data;
-        await notificationsService.create(userId, { type, title, body });
-        await notificationsService.sendPush(userId, title, body, { type });
+        await deliverSendJob({ userId, type, title, body });
       }
     },
     { connection },
