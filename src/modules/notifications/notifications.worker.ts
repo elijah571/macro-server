@@ -43,14 +43,16 @@ export function scheduledForDate(tz: string, dateStr: string, hhmm: string): Dat
  * created at most once (createIfAbsent). Matches reminder times within the
  * sweep window — because the sweep runs every 5 minutes, a time "is due" when
  * the current local HH:MM is within 5 minutes after the configured time.
+ *
+ * `now` is injectable so tests can pin a deterministic instant instead of
+ * depending on the real wall clock.
  */
-export async function reminderSweep(): Promise<number> {
+export async function reminderSweep(now: Date = new Date()): Promise<number> {
   const prefs = await prisma.notificationPreference.findMany({ include: { user: true } });
   let created = 0;
 
   for (const pref of prefs) {
     const tz = pref.user.timezone;
-    const now = new Date();
 
     const due: { enabled: boolean; time: string; type: string; title: string; body: string; url: string }[] = [
       { enabled: pref.mealReminders, time: pref.breakfastTime, type: 'reminder.breakfast', title: 'Breakfast time', body: 'Log your breakfast in Macro.', url: '/diary' },
@@ -78,11 +80,49 @@ export async function reminderSweep(): Promise<number> {
       });
       if (notification) {
         created += 1;
-        await notificationsService.sendPush(pref.userId, r.title, r.body, { type: r.type, url: r.url });
+        // Best-effort: a single user's push failure (e.g. a dead Expo token)
+        // must not abort the sweep for every other user. The notification row
+        // is already persisted; delivery is retried on the next sweep.
+        try {
+          await notificationsService.sendPush(pref.userId, r.title, r.body, { type: r.type, url: r.url });
+        } catch (err) {
+          logger.error({ err, userId: pref.userId, type: r.type }, 'Reminder push failed; continuing sweep');
+        }
       }
     }
   }
   return created;
+}
+
+/**
+ * Delivers a one-off 'send' notification job. Returns false (and does nothing)
+ * when the target user no longer exists, so a job enqueued before the user was
+ * deleted is skipped safely instead of violating notifications_user_id_fkey and
+ * being retried forever. Exported so the behaviour is unit-testable.
+ */
+export async function deliverSendJob(payload: {
+  userId: string;
+  type: string;
+  title: string;
+  body: string;
+}): Promise<boolean> {
+  const user = await prisma.user.findUnique({
+    where: { id: payload.userId },
+    select: { id: true },
+  });
+  if (!user) {
+    logger.warn({ userId: payload.userId }, 'Skipping notification job for deleted user');
+    return false;
+  }
+  await notificationsService.create(payload.userId, {
+    type: payload.type,
+    title: payload.title,
+    body: payload.body,
+  });
+  await notificationsService.sendPush(payload.userId, payload.title, payload.body, {
+    type: payload.type,
+  });
+  return true;
 }
 
 let worker: Worker<ReminderJob> | null = null;
@@ -109,8 +149,7 @@ export function startNotificationWorker(): Worker<ReminderJob> | null {
       }
       if (job.data.kind === 'send') {
         const { userId, type, title, body } = job.data;
-        await notificationsService.create(userId, { type, title, body });
-        await notificationsService.sendPush(userId, title, body, { type });
+        await deliverSendJob({ userId, type, title, body });
       }
     },
     { connection },

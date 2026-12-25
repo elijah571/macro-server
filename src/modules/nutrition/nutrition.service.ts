@@ -49,10 +49,30 @@ function profileInputs(
   };
 }
 
+// The signup defaults. Goals count as "untouched" only while they still hold
+// these values, so auto-calculation never overwrites a user-chosen goal.
+const DEFAULT_CALORIE_GOAL = 2000;
+
+/** True only while the user has never set a calorie or macro goal of their own. */
+function hasDefaultGoals(user: User): boolean {
+  return (
+    user.dailyCalorieGoal === DEFAULT_CALORIE_GOAL &&
+    user.proteinGoalG === null &&
+    user.carbsGoalG === null &&
+    user.fatGoalG === null &&
+    user.fiberGoalG === null
+  );
+}
+
 export const nutritionService = {
   /** Stateless calculator — no persistence. */
   calculate(input: CalculateInput): NutritionTargets {
     return calculateTargets(input);
+  },
+
+  /** True when the profile has every input needed to compute targets. */
+  isProfileComplete(user: User): boolean {
+    return profileInputs(user).ok;
   },
 
   /** Computes targets from the user's profile (read-only preview). */
@@ -87,14 +107,21 @@ export const nutritionService = {
   },
 
   /**
-   * Best-effort recalculation hook (called after a profile update). Silently
-   * does nothing if the profile is still incomplete.
+   * Auto-calculate goals exactly once: only when the profile *first* becomes
+   * complete (it was incomplete before this change) AND the user has never set
+   * a goal of their own. After that, goals change only via the explicit
+   * Recalculate action, so routine profile/weight edits never overwrite a goal
+   * the user chose. Returns true if it persisted new goals. Never throws.
    */
-  async recalculateIfPossible(userId: string): Promise<void> {
-    const user = await prisma.user.findUnique({ where: { id: userId } });
-    if (!user) return;
-    if (profileInputs(user).ok) {
+  async autoCalcIfFirstCompletion(userId: string, opts: { wasComplete: boolean }): Promise<boolean> {
+    if (opts.wasComplete) return false;
+    try {
+      const user = await prisma.user.findUnique({ where: { id: userId } });
+      if (!user || !profileInputs(user).ok || !hasDefaultGoals(user)) return false;
       await this.recalculateAndPersist(userId);
+      return true;
+    } catch {
+      return false;
     }
   },
 

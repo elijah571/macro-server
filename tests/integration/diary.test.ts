@@ -102,6 +102,39 @@ describe('Diary', () => {
     expect(ok.status).toBe(200);
   });
 
+  it('edits an entry (change meal + time) and blocks editing someone else\'s (IDOR)', async () => {
+    const other = await newUser('diary-edit-other');
+    const otherMealId = await aGlobalMealId(token);
+    // Create an entry owned by `token`.
+    const created = await request(app)
+      .post('/api/v1/diary')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ mealId });
+    const entryId = created.body.data.entryId as string;
+
+    // A different user cannot update it.
+    const foreign = await request(app)
+      .put(`/api/v1/diary/${entryId}`)
+      .set('Authorization', `Bearer ${other}`)
+      .send({ mealId: otherMealId });
+    expect(foreign.status).toBe(404);
+
+    // The owner can change the logged meal and time; the snapshot updates.
+    const updated = await request(app)
+      .put(`/api/v1/diary/${entryId}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ mealId: otherMealId, eatenAt: '2026-12-24T09:00:00Z' });
+    expect(updated.status).toBe(200);
+    expect(updated.body.data.meal.id).toBe(otherMealId);
+
+    // Updating a non-existent entry is a 404.
+    const missing = await request(app)
+      .put(`/api/v1/diary/${randomUUID()}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ mealId: otherMealId });
+    expect(missing.status).toBe(404);
+  });
+
   it('rejects adding a non-existent meal', async () => {
     const res = await request(app)
       .post('/api/v1/diary')

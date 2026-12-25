@@ -103,3 +103,110 @@ describe('Meal planning', () => {
     expect(res.status).toBe(400);
   });
 });
+
+describe('Shopping list ingredient sources', () => {
+  const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
+
+  async function newPlan(token: string): Promise<string> {
+    const plan = await request(app)
+      .post('/api/v1/meal-plans')
+      .set(auth(token))
+      .send({ name: 'Groceries', startDate: '2026-12-21' });
+    return plan.body.data.id as string;
+  }
+
+  async function newMeal(token: string, ingredients: string[]): Promise<string> {
+    const meal = await request(app)
+      .post('/api/v1/meals')
+      .set(auth(token))
+      .send({ name: `Oatmeal ${randomUUID().slice(0, 6)}`, category: 'Breakfast', calories: 300, ingredients });
+    return meal.body.data.id as string;
+  }
+
+  it('builds a shopping list from a MEAL entry (free-text ingredients)', async () => {
+    const token = await newUser('shop-meal');
+    const planId = await newPlan(token);
+    const mealId = await newMeal(token, ['50g rolled oats', '2 eggs', '1 tsp honey', 'Lemon juice']);
+
+    const added = await request(app)
+      .post(`/api/v1/meal-plans/${planId}/entries`)
+      .set(auth(token))
+      .send({ date: '2026-12-21', category: 'Breakfast', mealId, servings: 2 });
+    expect(added.status).toBe(201);
+
+    const shopping = await request(app).get(`/api/v1/meal-plans/${planId}/shopping-list`).set(auth(token));
+    const items: { name: string; unit: string; amount: number }[] = shopping.body.data.items;
+    // servings = 2, so every parsed quantity is doubled.
+    expect(items).toEqual(
+      expect.arrayContaining([
+        { name: 'rolled oats', unit: 'g', amount: 100 },
+        { name: 'eggs', unit: '', amount: 4 },
+        { name: 'honey', unit: 'tsp', amount: 2 },
+        { name: 'Lemon juice', unit: '', amount: 2 },
+      ]),
+    );
+    expect(items).toHaveLength(4);
+  });
+
+  it('builds a shopping list from a RECIPE entry (structured ingredients)', async () => {
+    const token = await newUser('shop-recipe');
+    const planId = await newPlan(token);
+    const recipe = await request(app)
+      .post('/api/v1/recipes')
+      .set(auth(token))
+      .send({
+        name: 'Soup',
+        servings: 2,
+        ingredients: [{ name: 'Carrot', amount: 100, unit: 'g', calories: 40, protein: 1, carbs: 9, fat: 0 }],
+      });
+    const added = await request(app)
+      .post(`/api/v1/meal-plans/${planId}/entries`)
+      .set(auth(token))
+      .send({ date: '2026-12-21', category: 'Dinner', recipeId: recipe.body.data.id, servings: 2 });
+    expect(added.status).toBe(201);
+
+    const shopping = await request(app).get(`/api/v1/meal-plans/${planId}/shopping-list`).set(auth(token));
+    // 100g per 2 servings recipe, scaled to 2 planned servings → 100g.
+    expect(shopping.body.data.items).toEqual([{ name: 'Carrot', unit: 'g', amount: 100 }]);
+  });
+
+  it('combines MEAL and RECIPE ingredients and merges matching name+unit', async () => {
+    const token = await newUser('shop-both');
+    const planId = await newPlan(token);
+
+    // Meal contributes "100g oats"; recipe also contributes "oats" in g → merge.
+    const mealId = await newMeal(token, ['100g oats', '1 banana']);
+    const recipe = await request(app)
+      .post('/api/v1/recipes')
+      .set(auth(token))
+      .send({
+        name: 'Granola',
+        servings: 1,
+        ingredients: [
+          { name: 'oats', amount: 50, unit: 'g', calories: 190, protein: 7, carbs: 33, fat: 3 },
+          { name: 'Almonds', amount: 30, unit: 'g', calories: 174, protein: 6, carbs: 6, fat: 15 },
+        ],
+      });
+
+    await request(app)
+      .post(`/api/v1/meal-plans/${planId}/entries`)
+      .set(auth(token))
+      .send({ date: '2026-12-21', category: 'Breakfast', mealId, servings: 1 });
+    await request(app)
+      .post(`/api/v1/meal-plans/${planId}/entries`)
+      .set(auth(token))
+      .send({ date: '2026-12-21', category: 'Snacks', recipeId: recipe.body.data.id, servings: 1 });
+
+    const shopping = await request(app).get(`/api/v1/meal-plans/${planId}/shopping-list`).set(auth(token));
+    const items: { name: string; unit: string; amount: number }[] = shopping.body.data.items;
+    // oats merge: 100 (meal) + 50 (recipe) = 150g on a single row.
+    expect(items).toEqual(
+      expect.arrayContaining([
+        { name: 'oats', unit: 'g', amount: 150 },
+        { name: 'Almonds', unit: 'g', amount: 30 },
+        { name: 'banana', unit: '', amount: 1 },
+      ]),
+    );
+    expect(items).toHaveLength(3);
+  });
+});

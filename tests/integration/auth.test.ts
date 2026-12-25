@@ -3,7 +3,7 @@ import request from 'supertest';
 import { randomUUID } from 'node:crypto';
 import { createApp } from '../../src/app.js';
 import { prisma } from '../../src/shared/infrastructure/prisma.js';
-import { signPurposeToken } from '../../src/shared/security/tokens.js';
+import { signPurposeToken, fingerprint } from '../../src/shared/security/tokens.js';
 
 const app = createApp();
 
@@ -172,5 +172,54 @@ describe('Auth — email verification & password recovery', () => {
       .post('/api/v1/auth/change-password')
       .send({ currentPassword: PASSWORD, newPassword: 'NewPassword9!' });
     expect(res.status).toBe(401);
+  });
+
+  it('resets the password with a valid token: new password works, old fails, token is single-use', async () => {
+    await registerUser('reset');
+    const user = await prisma.user.findUniqueOrThrow({ where: { email: emailFor('reset') } });
+    // The reset token is fingerprinted against the current password hash so it
+    // is invalidated the moment the password changes (single use) — mint it the
+    // same way the forgot-password flow does.
+    const token = signPurposeToken('reset_password', user.id, '1h', fingerprint(user.passwordHash));
+    const NEW_PASSWORD = 'BrandNewPass9!';
+
+    const reset = await request(app)
+      .post('/api/v1/auth/reset-password')
+      .send({ token, password: NEW_PASSWORD });
+    expect(reset.status).toBe(200);
+
+    // The new password logs in...
+    const newLogin = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ email: emailFor('reset'), password: NEW_PASSWORD });
+    expect(newLogin.status).toBe(200);
+
+    // ...the old password no longer works...
+    const oldLogin = await request(app)
+      .post('/api/v1/auth/login')
+      .send({ email: emailFor('reset'), password: PASSWORD });
+    expect(oldLogin.status).toBe(401);
+
+    // ...and the same token cannot be replayed (password hash changed).
+    const replay = await request(app)
+      .post('/api/v1/auth/reset-password')
+      .send({ token, password: 'YetAnotherPass9!' });
+    expect(replay.status).toBe(400);
+  });
+
+  it('rejects a reset with a garbage or wrong-purpose token (400)', async () => {
+    await registerUser('reset-bad');
+    const user = await prisma.user.findUniqueOrThrow({ where: { email: emailFor('reset-bad') } });
+    // A token minted for email verification must not work for password reset.
+    const wrongPurpose = signPurposeToken('verify_email', user.id, '1h');
+    const res = await request(app)
+      .post('/api/v1/auth/reset-password')
+      .send({ token: wrongPurpose, password: 'WhateverPass9!' });
+    expect(res.status).toBe(400);
+
+    const garbage = await request(app)
+      .post('/api/v1/auth/reset-password')
+      .send({ token: 'not.a.jwt', password: 'WhateverPass9!' });
+    expect(garbage.status).toBe(400);
   });
 });
