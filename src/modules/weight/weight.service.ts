@@ -54,6 +54,10 @@ function averageSince(entries: WeightLog[], sinceMs: number): number | null {
 
 export const weightService = {
   async create(userId: string, input: CreateWeightInput): Promise<WeightEntryView> {
+    // Logging a weight sets the profile weight, which can be the field that
+    // first completes the profile. Capture completeness BEFORE that write.
+    const before = await prisma.user.findUnique({ where: { id: userId } });
+    const wasComplete = before ? nutritionService.isProfileComplete(before) : true;
     const entry = await prisma.$transaction(async (tx) => {
       // Lock the owning user row so concurrent create/delete operations for
       // this account serialize while selecting the current latest measurement.
@@ -65,7 +69,9 @@ export const weightService = {
       await tx.user.update({ where: { id: userId }, data: { weightKg: latest?.weightKg ?? null } });
       return created;
     });
-    try { await nutritionService.recalculateIfPossible(userId); } catch { /* Preserve the weight write if the profile is incomplete. */ }
+    // Only auto-calculate goals if this weight first completed the profile and
+    // the user hasn't set a goal of their own; never overwrite a chosen goal.
+    await nutritionService.autoCalcIfFirstCompletion(userId, { wasComplete });
     analyticsService.invalidateDashboard(userId);
     return serialize(entry);
   },
@@ -89,7 +95,8 @@ export const weightService = {
       // No remaining log is the established fallback: clear the profile value.
       await tx.user.update({ where: { id: userId }, data: { weightKg: latest?.weightKg ?? null } });
     });
-    try { await nutritionService.recalculateIfPossible(userId); } catch { /* Preserve the deletion if the profile is incomplete. */ }
+    // Deleting a weight can only make the profile less complete, never first-
+    // complete it, so goals are left untouched (only Recalculate changes them).
     analyticsService.invalidateDashboard(userId);
   },
 

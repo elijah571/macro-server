@@ -87,6 +87,78 @@ describe('Profile — PATCH /users/me', () => {
   });
 });
 
+describe('Calorie goal — auto-calculated only once, on first completion', () => {
+  const auth = (t: string) => ({ Authorization: `Bearer ${t}` });
+  const COMPLETE = {
+    heightCm: 180, weightKg: 80, gender: 'male',
+    activityLevel: 'moderate', fitnessGoal: 'maintain', dateOfBirth: '1990-06-15',
+  };
+  const getProfile = (t: string) => request(app).get('/api/v1/users/me').set(auth(t));
+
+  it('computes the goal when the profile first becomes complete (goal was default)', async () => {
+    const { token } = await newUser('goal-first');
+    const before = await getProfile(token);
+    expect(before.body.data.profile.dailyCalorieGoal).toBe(2000); // signup default
+
+    const res = await request(app).patch('/api/v1/users/me').set(auth(token)).send(COMPLETE);
+    expect(res.status).toBe(200);
+    const p = res.body.data.profile;
+    expect(p.dailyCalorieGoal).not.toBe(2000); // derived from the profile
+    expect(p.macroGoals.proteinG).not.toBeNull();
+  });
+
+  it('does NOT change the goal on later profile edits once complete', async () => {
+    const { token } = await newUser('goal-stable');
+    const first = await request(app).patch('/api/v1/users/me').set(auth(token)).send(COMPLETE);
+    const computed = first.body.data.profile.dailyCalorieGoal as number;
+
+    // A second edit that changes a target-affecting field must NOT recompute.
+    const second = await request(app).patch('/api/v1/users/me').set(auth(token)).send({ weightKg: 95 });
+    expect(second.status).toBe(200);
+    expect(second.body.data.profile.dailyCalorieGoal).toBe(computed);
+  });
+
+  it('never overwrites a goal the user set before completing the profile', async () => {
+    const { token } = await newUser('goal-custom');
+    // User sets a custom calorie goal while the profile is still incomplete.
+    const set = await request(app).patch('/api/v1/settings').set(auth(token)).send({ dailyCalorieGoal: 1700 });
+    expect(set.status).toBe(200);
+    // Completing the profile must leave the chosen goal untouched.
+    const done = await request(app).patch('/api/v1/users/me').set(auth(token)).send(COMPLETE);
+    expect(done.body.data.profile.dailyCalorieGoal).toBe(1700);
+    expect(done.body.data.profile.macroGoals.proteinG).toBeNull();
+  });
+
+  it('the Recalculate action DOES change the goal on demand', async () => {
+    const { token } = await newUser('goal-recalc');
+    await request(app).patch('/api/v1/settings').set(auth(token)).send({ dailyCalorieGoal: 1700 });
+    await request(app).patch('/api/v1/users/me').set(auth(token)).send(COMPLETE); // stays 1700
+    const recalc = await request(app).post('/api/v1/nutrition/recalculate').set(auth(token));
+    expect(recalc.status).toBe(200);
+    const after = await getProfile(token);
+    expect(after.body.data.profile.dailyCalorieGoal).not.toBe(1700);
+    expect(after.body.data.profile.macroGoals.proteinG).not.toBeNull();
+  });
+
+  it('logging a weight that first-completes the profile computes the goal once, then stops', async () => {
+    const { token } = await newUser('goal-weight');
+    // Everything except weight — profile still incomplete, goal still default.
+    await request(app).patch('/api/v1/users/me').set(auth(token)).send({
+      heightCm: 175, gender: 'female', activityLevel: 'light', fitnessGoal: 'lose', dateOfBirth: '1992-02-02',
+    });
+    expect((await getProfile(token)).body.data.profile.dailyCalorieGoal).toBe(2000);
+
+    // Logging the first weight completes the profile → goal computed once.
+    await request(app).post('/api/v1/weight').set(auth(token)).send({ weightKg: 68 });
+    const computed = (await getProfile(token)).body.data.profile.dailyCalorieGoal as number;
+    expect(computed).not.toBe(2000);
+
+    // A second weight must NOT move the goal (profile already complete).
+    await request(app).post('/api/v1/weight').set(auth(token)).send({ weightKg: 90 });
+    expect((await getProfile(token)).body.data.profile.dailyCalorieGoal).toBe(computed);
+  });
+});
+
 describe('Settings — GET/PATCH /settings', () => {
   it('reads and updates calorie/water goals', async () => {
     const { token } = await newUser('settings');
