@@ -132,14 +132,29 @@ describe('Account — deactivate & delete', () => {
     expect(login.status).toBe(403);
   });
 
-  it('hard-deletes the account with password confirmation', async () => {
+  it('requires the correct password to delete and cascades owned data', async () => {
     const { token, email } = await newUser('delete');
+
+    // Wrong password is rejected and the account survives.
+    const wrong = await request(app)
+      .delete('/api/v1/users/me')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ password: 'WrongPassword9!' });
+    expect(wrong.status).toBe(400);
+    expect(await prisma.user.findUnique({ where: { email } })).not.toBeNull();
+
+    // Create an owned private record so we can confirm the cascade.
+    const user = await prisma.user.findUniqueOrThrow({ where: { email } });
+    await request(app).post('/api/v1/weight').set('Authorization', `Bearer ${token}`).send({ weightKg: 70 });
+    expect(await prisma.weightLog.count({ where: { userId: user.id } })).toBe(1);
+
+    // Correct password hard-deletes the account and its data.
     const res = await request(app)
       .delete('/api/v1/users/me')
       .set('Authorization', `Bearer ${token}`)
       .send({ password: PASSWORD });
     expect(res.status).toBe(200);
-    const user = await prisma.user.findUnique({ where: { email } });
-    expect(user).toBeNull();
+    expect(await prisma.user.findUnique({ where: { email } })).toBeNull();
+    expect(await prisma.weightLog.count({ where: { userId: user.id } })).toBe(0);
   });
 });
