@@ -39,7 +39,8 @@ export const usersService = {
    * (Phase 5) will recompute calorie/macro targets. That hook is added there.
    */
   async updateProfile(userId: string, input: UpdateProfileInput): Promise<User> {
-    await getUserOrThrow(userId);
+    const before = await getUserOrThrow(userId);
+    const wasComplete = nutritionService.isProfileComplete(before);
     // Absent keys are `undefined`, which Prisma treats as "leave unchanged".
     const data = input as Prisma.UserUpdateInput;
     const updated = await prisma.user.update({ where: { id: userId }, data });
@@ -47,16 +48,11 @@ export const usersService = {
       analyticsService.invalidateDashboard(userId);
     }
 
-    // If any target-affecting measurement changed, recompute nutrition goals
-    // (§7 — automatic recalculation). Best-effort: skipped if profile is still
-    // incomplete, and never fails the profile update.
-    if (TARGET_AFFECTING_FIELDS.some((f) => input[f] !== undefined)) {
-      try {
-        await nutritionService.recalculateIfPossible(userId);
-        return prisma.user.findUniqueOrThrow({ where: { id: userId } });
-      } catch {
-        /* non-fatal */
-      }
+    // Auto-calculate goals only the first time the profile becomes complete and
+    // only while the user has never set a goal themselves (see nutritionService).
+    // After that, goals change exclusively via the explicit Recalculate action.
+    if (await nutritionService.autoCalcIfFirstCompletion(userId, { wasComplete })) {
+      return prisma.user.findUniqueOrThrow({ where: { id: userId } });
     }
     return updated;
   },
