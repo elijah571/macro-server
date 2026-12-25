@@ -12,9 +12,13 @@ import { execFileSync } from 'node:child_process';
  *   - Otherwise DATABASE_URL is used (this is what CI does: it provisions a
  *     throwaway Postgres and sets DATABASE_URL to it).
  *
- * Safety: `prisma migrate deploy` mutates the schema. We refuse to run it
- * against anything that isn't an obviously-local host, so a misconfigured
- * DATABASE_URL (e.g. a production/Neon URL) can never be migrated by the tests.
+ * After migrating, the idempotent meal seed (prisma/seed.ts) runs so tests that
+ * rely on the global meal catalog work against a freshly-created database.
+ *
+ * Safety: `prisma migrate deploy` and the seed both write to the database. We
+ * refuse to run either against anything that isn't an obviously-local host, so
+ * a misconfigured DATABASE_URL (e.g. a production/Neon URL) can never be
+ * migrated or seeded by the tests.
  */
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '0.0.0.0']);
@@ -53,5 +57,21 @@ export default function setup(): void {
   execFileSync('npx', ['prisma', 'migrate', 'deploy'], {
     stdio: 'inherit',
     env: { ...process.env, DATABASE_URL: databaseUrl },
+  });
+
+  // Seed the global meal catalog — several tests depend on it. The seed is
+  // idempotent (stable-UUID upserts), so re-running it every suite is safe.
+  // The ADMIN_* vars are blanked so the seed never creates an admin user in the
+  // test database; dotenv does not override variables that are already set,
+  // even to an empty string, so the seed's own `dotenv/config` can't refill them.
+  execFileSync('npx', ['tsx', 'prisma/seed.ts'], {
+    stdio: 'inherit',
+    env: {
+      ...process.env,
+      DATABASE_URL: databaseUrl,
+      ADMIN_NAME: '',
+      ADMIN_EMAIL: '',
+      ADMIN_PASSWORD: '',
+    },
   });
 }
