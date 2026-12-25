@@ -15,24 +15,51 @@ function asStringArray(value: unknown): string[] {
 const KNOWN_UNITS = new Set(['g', 'kg', 'mg', 'ml', 'l', 'tsp', 'tbsp', 'cup', 'cups', 'oz', 'lb']);
 
 /**
+ * Reads a leading quantity (integer, decimal, simple fraction, or mixed number)
+ * off the front of a line and returns it with the remaining text.
+ * "2" → 2; "1.5" → 1.5; "1/2" → 0.5; "1 1/2" → 1.5. Returns null when the line
+ * does not start with a number.
+ */
+function parseLeadingQuantity(s: string): { amount: number; rest: string } | null {
+  // Mixed number: "1 1/2 rest"
+  let m = /^(\d+)\s+(\d+)\/(\d+)\s*(.*)$/.exec(s);
+  if (m) {
+    const den = Number(m[3]);
+    if (den !== 0) return { amount: Number(m[1]) + Number(m[2]) / den, rest: (m[4] ?? '').trim() };
+  }
+  // Simple fraction: "1/2 rest"
+  m = /^(\d+)\/(\d+)\s*(.*)$/.exec(s);
+  if (m) {
+    const den = Number(m[2]);
+    if (den !== 0) return { amount: Number(m[1]) / den, rest: (m[3] ?? '').trim() };
+  }
+  // Integer or decimal: "2 rest" / "1.5 rest" / "50g rest"
+  m = /^(\d+(?:\.\d+)?)\s*(.*)$/.exec(s);
+  if (m) return { amount: Number(m[1]), rest: (m[2] ?? '').trim() };
+  return null;
+}
+
+/**
  * Parses a free-text meal ingredient line into {name, unit, amount} so meals
  * can feed the same aggregated shopping list as structured recipe ingredients.
  * Examples: "50g rolled oats" → {rolled oats, g, 50}; "2 eggs" → {eggs, '', 2};
- * "1 tsp honey" → {honey, tsp, 1}; "Lemon juice" → {Lemon juice, '', 1}.
+ * "1 tsp honey" → {honey, tsp, 1}; "1/2 cup milk" → {milk, cup, 0.5};
+ * "1.5 kg rice" → {rice, kg, 1.5}; "salt" → {salt, '', 1}.
  * Unparseable lines fall back to the whole string as the name with amount 1,
  * so nothing is silently dropped from the list.
  */
 export function parseMealIngredient(line: string): { name: string; unit: string; amount: number } {
   const trimmed = line.trim();
-  const leading = /^(\d+(?:\.\d+)?)\s*(.*)$/.exec(trimmed);
+  const leading = parseLeadingQuantity(trimmed);
   if (!leading) return { name: trimmed, unit: '', amount: 1 };
-  const amount = Number(leading[1]);
-  const rest = (leading[2] ?? '').trim();
+  const { amount, rest } = leading;
   const withUnit = /^([a-zA-Z]+)\s+(.*)$/.exec(rest);
   const unitToken = withUnit?.[1] ?? '';
   const nameAfterUnit = (withUnit?.[2] ?? '').trim();
   if (withUnit && KNOWN_UNITS.has(unitToken.toLowerCase())) {
-    return { name: nameAfterUnit, unit: unitToken.toLowerCase(), amount };
+    // Normalise the plural "cups" to "cup" so quantities combine on one row.
+    const unit = unitToken.toLowerCase() === 'cups' ? 'cup' : unitToken.toLowerCase();
+    return { name: nameAfterUnit, unit, amount };
   }
   // No recognised unit (e.g. "2 eggs", "2 slices bread"): keep the rest as name.
   return { name: rest || trimmed, unit: '', amount };
