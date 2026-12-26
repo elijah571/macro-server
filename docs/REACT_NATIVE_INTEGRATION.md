@@ -26,7 +26,9 @@ payload its TypeScript type expects — no per-endpoint changes were needed.
 ## Auth & token handling
 
 - `register` / `login` / `refresh` return `{ user, accessToken, refreshToken }`.
-- Tokens are stored in `AsyncStorage` (`@macromate/access-token`, `@macromate/refresh-token`).
+- Tokens are stored with `expo-secure-store` on native devices (encrypted
+  keychain/keystore), and fall back to `AsyncStorage` on web. See
+  `macro/src/services/authTokens.ts`.
 - The access token (15 min) is attached as `Authorization: Bearer <token>`.
 - On a `401`, the base query automatically calls `/auth/refresh`, stores the
   rotated tokens, and retries the original request once. Refresh-token **reuse is
